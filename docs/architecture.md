@@ -160,7 +160,9 @@ Status semantics follow Insider's:
   under a new key (§6.3).
 - `sending` and `retrying` are display states written by the worker. River's
   job row, not the message, decides when the next attempt runs.
-- `sent`, `failed` and `dropped` are final: no update ever changes them.
+- `sent`, `failed` and `dropped` are final: no update ever changes them. Every
+  worker update is conditional on that, and a database trigger rejects any
+  update of a final row, so a bug fails loudly instead of rewriting history.
 - `delivered` and `undelivered` would need delivery reports from the provider,
   which are out of scope.
 
@@ -686,13 +688,30 @@ code is the test result.
 CLAUDE.md  README.md  DECISIONS.md  Makefile  docker-compose.yml  docker-compose.test.yml  .env.example
 .claude/rules/            evaluation criteria as working rules
 docs/architecture.md      this file
+docs/api.md               the HTTP and SSE contract
+docs/implementation-plan.md
+contracts/fixtures/       an example of every response and stream, and the content
+                          golden vectors; the web builds and tests against them
 backend/  cmd/{api,worker,mockprovider,setup,eval}
-          internal/{segment,content,llm,generation,campaign,delivery,ratelimit,progress,store,httpapi,platform,mockprovider,seed}
+          internal/
+            domain:       segment, content, generation, campaign, delivery, ratelimit,
+                          progress, llm, seed
+            edges:        httpapi (HTTP + SSE), mockprovider (the fake vendor)
+            shared leaves: channel (sms/email), validation (FieldError), jobs (River job
+                          args), providerapi (the provider's wire types)
+            platform      config, clock, logging, metrics, Valkey, health
+            store         pool, transactions, migrations (store/migrations/*.sql)
+            testenv       per-test database and Valkey prefix
           prompts/
-web/      Vue 3 app (+ e2e/)
+          test/{reliability,adversarial}/   cross-package suites (Waves 5 and 7)
+web/      Vue 3 app (src/, e2e/, vite-plugins/ for fixture mode)
 evals/    cases/, reports/
 ai-sessions/
 ```
+
+The shared leaf packages exist so that no layer imports another for
+vocabulary: the api enqueues jobs without importing the worker, and the mock
+provider serves the provider API without importing our delivery code.
 
 ## 13. Insider One alignment, security, scale
 

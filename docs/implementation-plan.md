@@ -162,22 +162,34 @@ Wave 0 runs in three steps:
 **Owns. These files are the contracts and stay frozen after Gate 0:**
 
 - `backend/go.mod`, `backend/go.sum`, `backend/internal/platform/**`;
-- `backend/internal/store/**`: database pool, migrations, transaction helper,
-  per-test databases;
+- `backend/internal/store/**`: database pool, migrations, transaction helper;
+- `backend/internal/testenv/**`: per-test databases and Valkey prefixes;
+- the shared leaf packages `channel`, `validation`, `jobs` (River job args)
+  and `providerapi` (the provider's wire types), all files;
 - the domain contract files:
-  - `segment/rule.go`, `segment/refdata.go`;
-  - `content/types.go`;
+  - `segment/rule.go`, `segment/refdata.go`, `segment/schema_contract_test.go`;
+  - `content/types.go`, `content/golden_contract_test.go`;
   - `llm/client.go`;
   - `ratelimit/limiter.go`;
-  - `delivery/jobs.go`, `delivery/provider.go`;
   - `generation/service.go`;
   - `campaign/service.go`;
-  - `httpapi/dto.go`, `httpapi/events.go`;
+  - `httpapi/dto.go`, `httpapi/events.go`, `httpapi/contract_test.go`;
 
   all under `backend/internal/`;
 - `contracts/fixtures/**`;
 - `docs/api.md`;
 - `web/src/api/types.ts`, `web/src/testids.ts`.
+
+How the contracts let agents of one wave work in parallel:
+
+- `segment` and `content` expose an `Engine` interface. Consumers in the
+  same wave (`campaign`, `generation`, `delivery`) test against a fake, and
+  the gate wires the real implementation.
+- Job args (`jobs`) and the provider's wire types (`providerapi`) are leaf
+  packages, so the api never imports the worker and the mock provider never
+  imports our delivery code.
+- Each contract file states what is frozen. The implementer of an `Engine`
+  adds files to the package and asserts `var _ Engine = (*impl)(nil)`.
 
 **Builds:**
 
@@ -192,14 +204,18 @@ Wave 0 runs in three steps:
   - the `pgx` pool;
   - embedded migrations for every table in architecture §4;
   - River's migrations (`rivermigrate`);
-  - a transaction helper;
-  - a test helper that gives each test a fresh database.
+  - a transaction helper.
 
   Domain SQL lives in the domain packages, not in `store`.
+- **`testenv`:** a fresh, migrated database per test (cloned from a template
+  built once across test processes) and a private Valkey key prefix per test.
 - **Domain contracts: types and interfaces only, no logic.**
   - `segment`: rule types (§7.1), enumerations and reference data (cities),
-    limits, `FieldError`.
-  - `content`: `Content`, the placeholder whitelist, limits.
+    limits, error codes, the `Engine` interface, the reachability SQL
+    fragments, and `Schema()` (the builder schema, data only).
+  - `content`: `Content`, the placeholder whitelist, limits, error codes,
+    the measurement types, the `Engine` interface.
+  - `validation`: `FieldError`, shared by every validator.
   - `llm`:
     - the `Client` interface;
     - `Request` (task, system prompt, messages, JSON schema, max tokens),
@@ -207,8 +223,8 @@ Wave 0 runs in three steps:
     - typed errors for `refusal` and `max_tokens`.
   - `ratelimit`: the `Limiter` interface (`Wait`, `Pause`, `PausedUntil`,
     `Ready`) and the key names.
-  - `delivery`: River job args (`SendArgs{MessageID}`, `FinaliseArgs`) and the
-    provider's wire types (§8).
+  - `jobs`: River job args (`SendMessage{MessageID}`, `FinaliseCampaigns`);
+    `providerapi`: the provider's wire types (§8).
   - `generation.Service`, called by `campaign`. It takes the brief, the rule
     and the placeholder lengths, returns validated output or errors, and
     records `llm_generations`. It never writes `campaigns`.
@@ -343,7 +359,8 @@ real components, with no depth yet.
   - `backend/cmd/mockprovider/**`.
 - **Reads:**
   - architecture §6.2, §8;
-  - the delivery contracts.
+  - the `jobs` and `providerapi` contracts, `content.Engine` (rendering; use a
+    fake in tests until Gate 1 wires the real one).
 - **Builds:**
   - **delivery:** a River send worker, happy path only:
     1. load the message;
@@ -432,15 +449,16 @@ Every-gate steps, plus:
     - no `minLength`/`maxLength` or numeric limits;
     - enumerations from the reference data;
     - `additionalProperties: false`;
-  - the builder schema, from the same definitions;
+  - `Engine.OutputSchema()` from the same reference data as `Schema()`
+    (the builder schema already exists from Wave 0);
   - the segment endpoint returns counts, assumptions and unsupported items.
 - **Tests must include:**
   - every validation rule, positive and negative;
   - exact counts on a hand-built dataset in real Postgres;
   - a fuzz test showing that no rule value ever appears in the SQL text;
   - no rule can select a user without consent on that channel;
-  - the builder schema equals `contracts/fixtures/segment-schema.json`, and
-    every option it offers validates;
+  - every option `Schema()` offers validates (the Wave 0 contract test
+    already pins `Schema()` to `contracts/fixtures/http/segment-schema.json`);
   - the JSON Schema uses only keywords that structured outputs accept.
 
 ### W2-llm-segment
@@ -686,7 +704,9 @@ and pass at the gate.
   - **the `Retry-After` parser:** both formats; negative or past values mean
     now; garbage is ignored; capped at 5 min;
   - **`NextRetry`:** exponential backoff with full jitter, using the injected
-    clock and random source;
+    clock and random source. River v0.51.3 has a test time generator
+    (`river.Config.Test.Time`); check whether it drives retry and snooze
+    scheduling before relying on it, and record the finding in D2;
   - **the rest of §6:**
     - snoozing;
     - conditional updates;

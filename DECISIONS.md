@@ -61,8 +61,9 @@ updated.
   - River's unique-job guard expires with completed-job retention (24 h by
     default), so it is not relied on. The `UNIQUE` constraint on `messages` is
     the guarantee.
-  - River's docs don't document injecting a clock into River itself. Retry
-    maths is tested as our own functions.
+  - Retry maths is tested as our own functions. River v0.51.3 also has a
+    test-only time generator (`Config.Test.Time`). Wave 5 checks whether it
+    drives retry and snooze scheduling before any test relies on it.
   - Open-source River has no rate limit, hence D4.
 - **Decided by:** the user. Claude checked River's docs in response to the
   user's question and withdrew its recommendation of a hand-rolled queue.
@@ -327,17 +328,32 @@ Each one has a reason:
   - `web` (nginx): serves the SPA and proxies the API on one origin.
   - `api` and `worker` (×2, so multi-worker behaviour is always exercised).
   - `setup`: one-shot migrations and seed.
-- **Go:**
-  - `pgx/v5`: the database driver, needed for hand-written dynamic SQL.
-  - `river` and `riverpgxv5`: the queue (D2).
-  - `go-redis` and `redis_rate`: the rate limiter (D4).
-  - `anthropic-sdk-go/v2`: the Claude API.
-  - `prometheus/client_golang`: `/metrics`.
+- **Go** (Go 1.27.5; every module pinned in `backend/go.mod` before parallel
+  work, see `backend/internal/platform/deps.go`):
+  - `github.com/jackc/pgx/v5` v5.13.0: the database driver, needed for
+    hand-written dynamic SQL.
+  - `github.com/riverqueue/river` and `riverdriver/riverpgxv5` v0.51.3: the
+    queue (D2), with `rivermigrate` for its tables and `rivertest` for job
+    assertions.
+  - `github.com/redis/go-redis/v9` v9.24.1 and `github.com/go-redis/redis_rate/v10`
+    v10.0.1: the rate limiter (D4). `redis_rate` is small and has been stable
+    since 2023; it is built for go-redis v9.
+  - `github.com/anthropics/anthropic-sdk-go/v2` v2.27.0: the Claude API.
+  - `github.com/prometheus/client_golang` v1.25.0: `/metrics`.
+  - `github.com/google/uuid` v1.6.0: typed campaign and message IDs (the
+    message ID is the provider idempotency key).
+  - `go.yaml.in/yaml/v3` v3.0.6: the eval cases (`evals/cases/*.yaml`),
+    which hold multi-line Turkish briefs that are easier to review in YAML
+    than in JSON. It is the maintained continuation of `gopkg.in/yaml.v3`,
+    which was archived in 2025.
+  - Tests use the standard library only (no assertion library).
 - **Web:**
   - Vue 3, vue-router, Vite and TypeScript.
   - Vitest for unit tests.
   - Playwright in its official Docker image, so the host needs only Docker.
-- **Decided by:** proposed by Claude. River was added with D2.
+- **Decided by:** proposed by Claude. River was added with D2. The yaml
+  module replaced the archived one when the dependencies were pinned
+  (Wave 0).
 
 ## D16. No authentication
 
