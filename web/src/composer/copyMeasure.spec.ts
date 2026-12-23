@@ -52,6 +52,28 @@ describe('counting', () => {
   })
 })
 
+// Cases the golden vectors do not cover, pinned to what the Go parser
+// (content/placeholder.go) does, since the backend is the authority.
+describe('agrees with the backend parser beyond the golden vectors', () => {
+  const codes = (s: string) => placeholderIssues(s).map((i) => i.code)
+
+  it('rejects a single brace, which would otherwise ship as raw text', () => {
+    expect(codes('Hi {first_name}')).toEqual(['malformed_placeholder', 'malformed_placeholder'])
+    expect(codes('50% off}')).toEqual(['malformed_placeholder'])
+    expect(codes('a }} b')).toEqual(['malformed_placeholder'])
+  })
+
+  it('accepts an empty fallback', () => {
+    expect(codes('Hi {{first_name|}}')).toEqual([])
+  })
+
+  it('counts an unknown placeholder by its fallback, like the backend', () => {
+    const m = measureContent({ sms: 'x{{email|abc}}', email_subject: 'x', email_body: 'x' }, { first_name: 9 })
+    expect(m.sms.worst_case).toBe(4)
+    expect(codes('x{{email|abc}}')).toEqual(['unknown_placeholder'])
+  })
+})
+
 describe('counterView', () => {
   const f = (length: number, worst: number, limit = 160) => ({ field: 'sms' as const, length, worst_case: worst, limit })
 

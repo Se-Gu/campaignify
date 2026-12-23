@@ -62,7 +62,16 @@ export function parseTemplate(s: string): Parsed {
     const open = s.indexOf('{{', i)
     const stop = open === -1 ? s.length : open
     const chunk = s.slice(i, stop)
-    if (chunk.includes('}}')) issues.push({ code: 'malformed_placeholder', text: '}}' })
+    // Literal text holds no "{{", but may hold a stray "}}" or a single
+    // brace; the backend rejects both (content/placeholder.go).
+    for (let k = 0; k < chunk.length; k++) {
+      if (chunk.startsWith('}}', k)) {
+        issues.push({ code: 'malformed_placeholder', text: '}}' })
+        k++
+      } else if (chunk[k] === '{' || chunk[k] === '}') {
+        issues.push({ code: 'malformed_placeholder', text: chunk[k]! })
+      }
+    }
     lit += chunk
     if (open === -1) break
     const close = s.indexOf('}}', open + 2)
@@ -87,7 +96,10 @@ export function parseTemplate(s: string): Parsed {
       lit += raw
     } else if (!(PLACEHOLDERS as readonly string[]).includes(name)) {
       issues.push({ code: 'unknown_placeholder', text: raw })
-      // renders as nothing, so it adds no length
+      // As in the backend, it has no real values but still counts its
+      // fallback, so the counters agree with the server's.
+      flush()
+      pieces.push({ kind: 'placeholder', name, fallback: parts[1] ?? '' })
     } else {
       flush()
       pieces.push({ kind: 'placeholder', name, fallback: parts[1] ?? '' })
