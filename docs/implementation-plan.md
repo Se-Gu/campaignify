@@ -32,7 +32,11 @@
   - every spawned agent runs on **Claude Opus 5.5 at medium effort** (Agent
     tool: `model: opus`, `effort: medium`);
   - each runs in its own git worktree (`isolation: worktree`);
-  - all agents of a wave are spawned in one message.
+  - all agents of a wave are spawned in one message;
+  - **agents only write code.** They run no tests, no builds in Docker and no
+    downloads (images, modules, packages). The main session does all of that:
+    downloads as background tasks, tests at the gate. Waiting on agents that
+    test and download stalled Wave 0 for over 20 minutes.
 
   Medium effort means less exploration per agent. So the cards spell out the
   paths, the sections to read and the required tests, and agents stop and
@@ -90,11 +94,14 @@ Every agent follows all of these.
    - Agents make small commits whose messages say why.
    - They never touch `main` and never rewrite history.
    - The gate merges with `git merge --no-ff`.
-6. **Isolated test runs.**
-   - `make test` runs in a Compose project named after the worktree, with no
-     host ports.
-   - Every test gets a fresh database and its own Valkey key prefix.
-   - Only the Go and npm caches are shared; those tools handle concurrent use.
+6. **Agents write code and tests; the main session runs them.**
+   - Agents write the tests their card requires, but never run them, and never
+     run Docker, `make`, `go`, `npm` or anything that downloads.
+   - The main session pre-pulls images and dependencies as background tasks,
+     and runs each branch's tests at the gate (`make test-go PKG=…`,
+     `make test-web`, then the full `make test` on `main`).
+   - Test runs stay isolated: a Compose project named after the checkout, no
+     host ports, a fresh database and Valkey key prefix per test.
 7. **Shared golden files instead of shared code.** Where two agents must agree,
    both test against the same files in `contracts/fixtures/`:
    - Go content validation and the web counters;
@@ -121,32 +128,35 @@ The main session starts each agent with this brief, filled in from its card:
 > - you need to touch a path you don't own;
 > - the code and `docs/architecture.md` disagree.
 >
-> Make small commits whose messages say why. While working, run the tests of
-> your own package (`make test-go PKG=…` or `make test-web`); before
-> reporting, run the full `make test`.
+> Only write code and tests. Do not run tests, builds, Docker, `make`, `go`,
+> `npm` or any download; the main session runs them at the gate. Read the
+> code you write carefully instead, because nothing executes it before the
+> gate. Make small commits whose messages say why.
 
 ### Agent report
 
 Each agent's report contains:
 
 - the files it changed;
-- every command it ran, with the real result;
+- the tests it wrote, and what each one proves (not run: the gate runs them);
 - a review focus: the 2–4 places most likely to be wrong;
 - contract problems it hit;
 - anything it did not finish.
 
 ### Every gate
 
-1. Run `scripts/wave-check.sh` on each branch, then merge it with `--no-ff`.
-2. Wire what crosses ownership (the `cmd/*` binaries) and fix integration
+1. Run `scripts/wave-check.sh` on each branch.
+2. Run each branch's own tests (`make test-go PKG=…`, `make test-web`) and
+   fix what fails, then merge it with `--no-ff`.
+3. Wire what crosses ownership (the `cmd/*` binaries) and fix integration
    problems.
-3. `make test` is green on `main`.
-4. From a clean `docker compose down -v && docker compose up`, with no `.env`,
+4. `make test` is green on `main`.
+5. From a clean `docker compose down -v && docker compose up`, with no `.env`,
    walk the flow built so far in the browser. **The user walks it too.**
-5. **The user reviews each agent's tests and review focus.**
-6. Update the docs for the finished feature: README (including Known
+6. **The user reviews each agent's tests and review focus.**
+7. Update the docs for the finished feature: README (including Known
    limitations) and `CLAUDE.md`.
-7. Export the sessions, run the check, commit, and push on the user's go.
+8. Export the sessions, run the check, commit, and push on the user's go.
 
 ## 3. Wave 0: foundation and contracts
 
@@ -296,7 +306,8 @@ How the contracts let agents of one wave work in parallel:
 - **`scripts/wave-check.sh <branch> <owned path>…`:** lists the files the
   branch changed outside the owned paths, and exits 1 if there are any.
 
-**Done when:**
+**Done when** (checked by the main session at Gate 0; this agent started
+before the "agents only write code" rule and ran some of these itself):
 
 - `docker compose up` with no `.env` brings every service to healthy, and the
   app shell loads through nginx;
@@ -928,5 +939,5 @@ Every-gate steps, plus:
 | Medium effort misses something subtle | Precise cards; required tests named in every card; the user reviews the tests at every gate; adversarial tests in Wave 7. |
 | One package is owned by different agents in different waves | Its tests stay in the package, so a later owner breaking an earlier behaviour turns `make test` red. |
 | River's behaviour when two concurrent runs of one job report different results is not documented | `W5-delivery` and `W5-reliability` test it first. |
-| Docker load from several agents at once | Agents test their own package while working and run the full `make test` once before reporting. Caches are shared. |
+| Agents hand over code that was never run | The gate runs each branch's tests before merging and fixes failures there; cards name the required tests; the contract tests and fixtures catch drift between packages. |
 | The subagents' transcripts are not found by the export | Checked at Gate 1. |
