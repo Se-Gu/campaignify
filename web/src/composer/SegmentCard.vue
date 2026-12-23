@@ -1,13 +1,18 @@
 <script setup lang="ts">
-// The generated audience: its name, the rule as our server wrote it (never the
-// model's prose), and who it reaches per channel after consent.
+// The generated audience: its name, the rule as readable chips (labels from
+// GET /api/segment-schema), the server's own wording of the rule (never the
+// model's prose), who it reaches per channel after consent and who it leaves
+// out, and how the brief was read.
 import { computed } from 'vue'
-import type { ErrorBody, SegmentResponse } from '../api/types.ts'
+import type { ChannelCounts, ErrorBody, SegmentResponse, SegmentSchema } from '../api/types.ts'
 import { TESTIDS } from '../testids.ts'
 import ErrorNotice from '../ui/ErrorNotice.vue'
+import { conditionSentence, describeRule } from './ruleView.ts'
 
 const props = defineProps<{
   segment: SegmentResponse | null
+  /** null while it loads or when it failed: the card then shows rule_text alone */
+  schema: SegmentSchema | null
   loading: boolean
   error: ErrorBody | null
   /** regenerate is not allowed after approval */
@@ -16,19 +21,48 @@ const props = defineProps<{
 defineEmits<{ regenerate: [] }>()
 
 const fmt = new Intl.NumberFormat('en')
+const pct = (part: number, whole: number) => (whole === 0 ? 0 : (part / whole) * 100)
+
+const ruleView = computed(() =>
+  props.segment && props.schema ? describeRule(props.segment.rule, props.schema) : null,
+)
+
+interface Excluded {
+  key: keyof ChannelCounts
+  label: string
+}
+const EXCLUDED: readonly Excluded[] = [
+  { key: 'no_consent', label: 'No consent' },
+  { key: 'invalid_address', label: 'Invalid address' },
+  { key: 'duplicate_address', label: 'Duplicate address' },
+]
 
 const channels = computed(() => {
   const c = props.segment?.counts
   if (!c) return []
-  return [
-    { key: 'sms', label: 'SMS', testid: TESTIDS.segmentCountSms, counts: c.sms },
-    { key: 'email', label: 'Email', testid: TESTIDS.segmentCountEmail, counts: c.email },
-  ] as const
+  return (
+    [
+      { key: 'sms', label: 'SMS', noun: 'by SMS', testid: TESTIDS.segmentCountSms, counts: c.sms },
+      { key: 'email', label: 'Email', noun: 'by email', testid: TESTIDS.segmentCountEmail, counts: c.email },
+    ] as const
+  ).map((ch) => ({
+    ...ch,
+    share: pct(ch.counts.reachable, c.matched),
+    excluded: EXCLUDED.map((e) => ({ ...e, n: ch.counts[e.key], share: pct(ch.counts[e.key], c.matched) })),
+  }))
 })
+
+/** Retrying cannot help once the campaign is no longer editable. */
+const canRetry = computed(() => props.editable && props.error?.code !== 'not_editable')
 </script>
 
 <template>
-  <section class="card" :data-testid="TESTIDS.segmentCard" aria-labelledby="segment-heading">
+  <section
+    class="card"
+    :data-testid="TESTIDS.segmentCard"
+    aria-labelledby="segment-heading"
+    :aria-busy="loading"
+  >
     <div class="card-head">
       <h2 id="segment-heading">Audience</h2>
       <button
@@ -39,7 +73,7 @@ const channels = computed(() => {
         :disabled="loading"
         @click="$emit('regenerate')"
       >
-        {{ segment ? 'Regenerate' : 'Generate audience' }}
+        {{ loading ? 'Generating…' : segment ? 'Regenerate' : 'Generate audience' }}
       </button>
     </div>
 
@@ -50,37 +84,92 @@ const channels = computed(() => {
       :data-testid="TESTIDS.segmentError"
       :error="error"
       title="Could not build the audience"
-      retry-label="Try again"
+      :retry-label="canRetry ? 'Try again' : undefined"
       @retry="$emit('regenerate')"
-    />
+    >
+      <span v-if="segment" class="muted">The audience below is unchanged.</span>
+    </ErrorNotice>
 
-    <template v-else-if="segment">
-      <div>
+    <div v-if="segment" class="segment" :class="{ stale: loading }">
+      <div class="rule">
         <h3 :data-testid="TESTIDS.segmentName">{{ segment.rule.segment_name }}</h3>
-        <p class="rule" :data-testid="TESTIDS.segmentRuleText">{{ segment.rule_text }}</p>
+
+        <!-- The joiners carry their own spaces so the rule reads as one sentence
+             to a screen reader (flex layout drops them visually). -->
+        <div v-if="ruleView" class="groups">
+          <template v-for="(g, gi) in ruleView.groups" :key="gi">
+            <span v-if="gi > 0" class="joiner joiner-groups">{{ ` ${ruleView.joiner} ` }}</span>
+            <div class="group">
+              <p v-if="ruleView.groups.length > 1" class="group-label">
+                Group {{ gi + 1 }} · {{ g.logicLabel }}
+              </p>
+              <div class="chips">
+                <template v-for="(c, ci) in g.conditions" :key="ci">
+                  <span v-if="ci > 0" class="joiner">{{ ` ${g.joiner} ` }}</span>
+                  <!-- One line on purpose: the spaces between the parts are the text's own. -->
+                  <span class="chip" :data-type="c.type" :title="conditionSentence(c)"><span class="chip-field">{{ c.field }}</span> <span class="chip-op">{{ c.operator }}</span> <strong class="chip-value">{{ c.value }}</strong><template v-if="c.window">{{ ' ' }}<span class="chip-window">{{ c.window }}</span></template></span>
+                </template>
+              </div>
+            </div>
+          </template>
+        </div>
+
+        <p class="rule-text" :class="{ 'rule-text-only': !ruleView }">
+          <span v-if="ruleView" class="muted">In words: </span>
+          <span :data-testid="TESTIDS.segmentRuleText">{{ segment.rule_text }}</span>
+        </p>
       </div>
 
-      <dl class="counts">
-        <div class="count">
-          <dt>Matched</dt>
-          <dd class="tabular" :data-testid="TESTIDS.segmentCountMatched">
-            {{ fmt.format(segment.counts.matched) }}
-          </dd>
-          <dd class="muted small">people fit the rule</dd>
-        </div>
-        <div v-for="ch in channels" :key="ch.key" class="count">
-          <dt>{{ ch.label }} reachable</dt>
-          <dd class="tabular" :data-testid="ch.testid">{{ fmt.format(ch.counts.reachable) }}</dd>
-          <dd class="muted small">
-            {{ fmt.format(ch.counts.no_consent) }} no consent ·
-            {{ fmt.format(ch.counts.invalid_address) }} invalid ·
-            {{ fmt.format(ch.counts.duplicate_address) }} duplicate
-          </dd>
-        </div>
-      </dl>
+      <div
+        v-if="segment.counts.matched === 0"
+        class="notice notice-warn"
+        role="note"
+      >
+        No one matches this rule, so approving would send nothing. Try a broader brief and regenerate.
+      </div>
+
+      <div>
+        <h3 class="counts-heading">Reach after consent</h3>
+        <dl class="counts">
+          <div class="count">
+            <dt>Matched</dt>
+            <dd class="big tabular" :data-testid="TESTIDS.segmentCountMatched">
+              {{ fmt.format(segment.counts.matched) }}
+            </dd>
+            <dd class="muted small">people fit the rule</dd>
+          </div>
+          <div v-for="ch in channels" :key="ch.key" class="count" :data-channel="ch.key">
+            <dt>{{ ch.label }} reachable</dt>
+            <dd class="big tabular" :data-testid="ch.testid">{{ fmt.format(ch.counts.reachable) }}</dd>
+            <dd class="muted small">
+              <template v-if="ch.counts.reachable === 0 && segment.counts.matched > 0">
+                Nobody here can be reached {{ ch.noun }}.
+              </template>
+              <template v-else>{{ Math.round(ch.share) }}% of matched</template>
+            </dd>
+            <dd class="bar" aria-hidden="true">
+              <span class="bar-reachable" :style="{ width: `${ch.share}%` }" />
+              <span
+                v-for="e in ch.excluded"
+                :key="e.key"
+                :class="`bar-${e.key}`"
+                :style="{ width: `${e.share}%` }"
+              />
+            </dd>
+            <dd>
+              <dl class="excluded">
+                <div v-for="e in ch.excluded" :key="e.key" :data-excluded="e.key">
+                  <dt><span class="swatch" :class="`bar-${e.key}`" aria-hidden="true" />{{ e.label }}</dt>
+                  <dd class="tabular">{{ fmt.format(e.n) }}</dd>
+                </div>
+              </dl>
+            </dd>
+          </div>
+        </dl>
+      </div>
 
       <div v-if="segment.rule.assumptions.length > 0" :data-testid="TESTIDS.segmentAssumptions">
-        <h3>Assumptions</h3>
+        <h3>How the brief was read</h3>
         <ul class="list">
           <li v-for="(a, i) in segment.rule.assumptions" :key="i">{{ a }}</li>
         </ul>
@@ -88,33 +177,106 @@ const channels = computed(() => {
       <div
         v-if="segment.rule.unsupported.length > 0"
         class="notice notice-warn"
+        role="note"
         :data-testid="TESTIDS.segmentUnsupported"
       >
-        <h3>Parts of the brief the rule cannot express</h3>
+        <h3>Not in the audience rule</h3>
+        <p class="small">These parts of the brief cannot be expressed as a rule, so the audience ignores them:</p>
         <ul class="list">
           <li v-for="(u, i) in segment.rule.unsupported" :key="i">{{ u }}</li>
         </ul>
       </div>
-    </template>
+    </div>
 
-    <p v-else class="muted">No audience yet. Generate one from the brief.</p>
+    <p v-else-if="!loading && !error" class="muted empty">
+      No audience yet.<template v-if="editable"> Generate one from the brief.</template>
+    </p>
   </section>
 </template>
 
 <style scoped>
+.segment {
+  display: grid;
+  gap: var(--space-4);
+  transition: opacity 0.15s ease;
+}
+.segment.stale {
+  opacity: 0.5;
+}
 .rule {
-  margin: var(--space-2) 0 0;
+  display: grid;
+  gap: var(--space-2);
+}
+.groups {
+  display: grid;
+  gap: var(--space-2);
+  justify-items: start;
+}
+.group {
+  display: grid;
+  gap: var(--space-1);
+}
+.group-label {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--ink-soft);
+}
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.chip {
+  display: inline-block;
+  padding: var(--space-1) var(--space-3);
+  border-radius: 999px;
+  background: var(--accent-soft);
+  border: 1px solid transparent;
+  line-height: 1.4;
+}
+.chip-field {
+  font-weight: 600;
+}
+.chip-op,
+.chip-window {
+  color: var(--ink-soft);
+}
+.chip-value {
+  color: var(--accent);
+}
+.joiner {
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--ink-soft);
+}
+.joiner-groups {
+  padding: 0 var(--space-3);
+}
+.rule-text {
+  margin: 0;
+  font-size: 0.85rem;
+}
+.rule-text-only {
+  font-size: inherit;
+}
+.counts-heading {
+  margin-bottom: var(--space-2);
 }
 .counts {
   margin: 0;
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
   gap: var(--space-3);
 }
 .count {
   border: 1px solid var(--line);
   border-radius: 8px;
   padding: var(--space-3) var(--space-4);
+  display: grid;
+  align-content: start;
+  gap: var(--space-1);
 }
 .count dt {
   font-size: 0.85rem;
@@ -123,15 +285,63 @@ const channels = computed(() => {
 .count dd {
   margin: 0;
 }
-.count dd.tabular {
+.big {
   font-size: 1.5rem;
   font-weight: 700;
+}
+.bar {
+  display: flex;
+  height: 6px;
+  border-radius: 3px;
+  overflow: hidden;
+  background: var(--line);
+  margin-top: var(--space-1);
+}
+.bar-reachable {
+  background: var(--accent);
+}
+.bar-no_consent {
+  background: #c9a227;
+}
+.bar-invalid_address {
+  background: var(--danger);
+}
+.bar-duplicate_address {
+  background: var(--ink-soft);
+}
+.excluded {
+  margin: var(--space-1) 0 0;
+  display: grid;
+  gap: 2px;
+  font-size: 0.8rem;
+}
+.excluded > div {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.excluded dt {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: inherit;
+}
+.swatch {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
 }
 .small {
   font-size: 0.8rem;
 }
+.notice p {
+  margin: var(--space-1) 0 0;
+}
 .list {
   margin: var(--space-1) 0 0;
   padding-left: var(--space-5);
+}
+.empty {
+  margin: 0;
 }
 </style>
