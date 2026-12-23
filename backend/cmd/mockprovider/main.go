@@ -1,19 +1,18 @@
-// Wave 0 stub: the Gate 1 wiring replaces this file with the mock SMS/email provider.
-// Until then it only serves /healthz and /readyz on HTTP_ADDR (default
-// :8090), so Compose healthchecks and depends_on work before the real
-// binary exists. It uses the standard library only on purpose.
+// Command mockprovider serves the mock SMS/email provider (architecture §8)
+// with /healthz and /readyz on HTTP_ADDR (default :8090).
 package main
 
 import (
 	"context"
-	"errors"
-	"io"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
+
+	"github.com/Se-Gu/campaignify/backend/internal/mockprovider"
+	"github.com/Se-Gu/campaignify/backend/internal/platform"
 )
 
 const (
@@ -22,47 +21,28 @@ const (
 )
 
 func main() {
-	log := slog.New(slog.NewJSONHandler(os.Stdout, nil)).With("service", service)
-
-	addr := os.Getenv("HTTP_ADDR")
-	if addr == "" {
-		addr = defaultAddr
+	cfg, err := platform.Load(defaultAddr)
+	if err != nil {
+		slog.New(slog.NewJSONHandler(os.Stderr, nil)).With("service", service).Error("invalid configuration", slog.Any("err", err))
+		os.Exit(1)
 	}
+	log := platform.NewLogger(os.Stdout, cfg.LogLevel, service)
 
-	ok := func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		_, _ = io.WriteString(w, "ok")
-	}
+	faults := mockprovider.FaultConfigFrom(cfg.MockProvider)
+	provider := mockprovider.New(faults, platform.RealClock())
+
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", ok)
-	mux.HandleFunc("GET /readyz", ok)
+	platform.MountHealth(mux)
+	mux.Handle("/", provider)
 
-	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	srv := &http.Server{Addr: cfg.HTTPAddr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
 
-	errc := make(chan error, 1)
-	go func() {
-		log.Info("listening (wave 0 stub)", "addr", addr)
-		errc <- srv.ListenAndServe()
-	}()
-
-	select {
-	case err := <-errc:
-		if !errors.Is(err, http.ErrServerClosed) {
-			log.Error("server failed", "err", err)
-			os.Exit(1)
-		}
-		return
-	case <-ctx.Done():
-	}
-
-	log.Info("shutting down")
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	if err := srv.Shutdown(shutdownCtx); err != nil {
-		log.Error("shutdown failed", "err", err)
+	log.Info("starting", slog.Any("faults", faults))
+	if err := platform.Serve(ctx, srv, log, 10*time.Second); err != nil {
+		log.Error("server failed", slog.Any("err", err))
 		os.Exit(1)
 	}
 	log.Info("stopped")
