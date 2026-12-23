@@ -142,20 +142,28 @@ func TestGenerateSegmentClassifiesARefusalAndRecordsIt(t *testing.T) {
 	}
 }
 
+// An output that stays invalid uses every repair, then returns the last
+// errors and output; every attempt is recorded as invalid.
 func TestGenerateSegmentReturnsValidationErrorsForInvalidOutput(t *testing.T) {
 	db := testenv.DB(t)
 	invalid := `{"segment_name":"x","groups_operator":"and","groups":[],"assumptions":[],"unsupported":[]}`
 	g := newGenerator(db, stubClient{text: invalid})
 	_, err := g.GenerateSegment(context.Background(), generation.SegmentRequest{Brief: brief})
 	var gerr *generation.Error
-	if !errors.As(err, &gerr) || gerr.Kind != generation.ErrInvalidOutput {
-		t.Fatalf("err = %v, want invalid_output", err)
+	if !errors.As(err, &gerr) || gerr.Kind != generation.ErrInvalidOutput || gerr.Attempts != generation.MaxRepairs+1 {
+		t.Fatalf("err = %v, want invalid_output after %d attempts", err, generation.MaxRepairs+1)
 	}
 	if len(gerr.Errors) == 0 || gerr.Errors[0].Code != segment.CodeGroupCount || string(gerr.LastOutput) != invalid {
 		t.Fatalf("error = %+v", gerr)
 	}
-	if got := rows(t, db); len(got) != 1 || got[0].valid {
-		t.Fatalf("rows = %+v", got)
+	got := rows(t, db)
+	if len(got) != generation.MaxRepairs+1 {
+		t.Fatalf("%d rows, want %d", len(got), generation.MaxRepairs+1)
+	}
+	for _, r := range got {
+		if r.valid {
+			t.Fatalf("rows = %+v", got)
+		}
 	}
 }
 
