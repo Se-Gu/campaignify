@@ -38,13 +38,19 @@ func describeCondition(c Condition) string {
 		}
 		return fmt.Sprintf("%s %s %s", attributesByName[c.Attribute].Label, label(textOpLabels, c.Operator), strings.Join(labels, ", "))
 	case TypeAttributeNumber:
-		return fmt.Sprintf("%s %s %d", attributesByName[c.Attribute].Label, label(compareLabels, c.Operator), deref(c.Value))
+		return fmt.Sprintf("%s %s %d", attributesByName[c.Attribute].Label, label(numberLabels, c.Operator), deref(c.Value))
 	case TypeEvent:
 		count, days := deref(c.Count), deref(c.InTheLastDays)
 		return fmt.Sprintf("%s %s %d %s in the last %d %s", eventsByName[c.Event].Label,
 			label(compareLabels, c.CountOperator), count, plural(count, "time", "times"), days, plural(days, "day", "days"))
 	}
 	return string(c.Type)
+}
+
+// numberLabels read naturally after an attribute ("Age is at least 30");
+// the builder's comparison labels ("fewer than") are worded for counts.
+var numberLabels = map[string]string{
+	OpEq: "is", OpNeq: "is not", OpGt: "is over", OpGte: "is at least", OpLt: "is under", OpLte: "is at most",
 }
 
 func label(labels map[string]string, v string) string {

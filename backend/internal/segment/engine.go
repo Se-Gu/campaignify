@@ -21,8 +21,8 @@ var _ Engine = engine{}
 func NewEngine() Engine { return engine{} }
 
 func (engine) Decode(raw []byte) (Rule, validation.Errors) {
-	var r Rule
-	if errs := decodeStrict(raw, &r); len(errs) > 0 {
+	r, errs := decodeRule(raw)
+	if len(errs) > 0 {
 		return Rule{}, errs
 	}
 	if errs := validateRule(r); len(errs) > 0 {
