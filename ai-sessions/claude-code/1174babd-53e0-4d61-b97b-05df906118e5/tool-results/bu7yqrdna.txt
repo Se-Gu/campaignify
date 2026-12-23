@@ -1,0 +1,1036 @@
+{
+  "description": "Golden vectors for content validation and the live counters. The Go validator (backend/internal/content) and the web counters must reproduce them exactly. Compare 'errors' as a set of 'path:code' strings (messages are free text) and 'measurement' field by field. Rules: backend/internal/content/types.go.",
+  "vectors": [
+    {
+      "name": "sms_exactly_160_gsm",
+      "why": "160 ASCII characters: at the limit, one GSM-7 part",
+      "content": {
+        "sms": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "email_subject": "Sepette indirim",
+        "email_body": "Merhaba, sepetindeki ürünler seni bekliyor."
+      },
+      "lengths": {
+        "first_name": 11,
+        "last_name": 12,
+        "city": 10
+      },
+      "expect": {
+        "errors": [],
+        "measurement": {
+          "sms": {
+            "field": "sms",
+            "length": 160,
+            "worst_case": 160,
+            "limit": 160
+          },
+          "email_subject": {
+            "field": "email_subject",
+            "length": 15,
+            "worst_case": 15,
+            "limit": 80
+          },
+          "email_body": {
+            "field": "email_body",
+            "length": 43,
+            "worst_case": 43,
+            "limit": 2000
+          },
+          "sms_info": {
+            "encoding": "gsm7",
+            "units": 160,
+            "parts": 1,
+            "non_gsm": []
+          }
+        }
+      }
+    },
+    {
+      "name": "sms_161_too_long",
+      "why": "161 code points: over the limit",
+      "content": {
+        "sms": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "email_subject": "Sepette indirim",
+        "email_body": "Merhaba, sepetindeki ürünler seni bekliyor."
+      },
+      "lengths": {
+        "first_name": 11,
+        "last_name": 12,
+        "city": 10
+      },
+      "expect": {
+        "errors": [
+          "sms:too_long"
+        ],
+        "measurement": {
+          "sms": {
+            "field": "sms",
+            "length": 161,
+            "worst_case": 161,
+            "limit": 160
+          },
+          "email_subject": {
+            "field": "email_subject",
+            "length": 15,
+            "worst_case": 15,
+            "limit": 80
+          },
+          "email_body": {
+            "field": "email_body",
+            "length": 43,
+            "worst_case": 43,
+            "limit": 2000
+          },
+          "sms_info": {
+            "encoding": "gsm7",
+            "units": 161,
+            "parts": 2,
+            "non_gsm": []
+          }
+        }
+      }
+    },
+    {
+      "name": "placeholder_worst_case_over_limit",
+      "why": "the template is 154 code points and fits, but {{first_name}} counts as the longest real first name (25), so the worst case is 165",
+      "content": {
+        "sms": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB{{first_name}}",
+        "email_subject": "Sepette indirim",
+        "email_body": "Merhaba, sepetindeki ürünler seni bekliyor."
+      },
+      "lengths": {
+        "first_name": 25
+      },
+      "expect": {
+        "errors": [
+          "sms:too_long"
+        ],
+        "measurement": {
+          "sms": {
+            "field": "sms",
+            "length": 154,
+            "worst_case": 165,
+            "limit": 160
+          },
+          "email_subject": {
+            "field": "email_subject",
+            "length": 15,
+            "worst_case": 15,
+            "limit": 80
+          },
+          "email_body": {
+            "field": "email_body",
+            "length": 43,
+            "worst_case": 43,
+            "limit": 2000
+          },
+          "sms_info": {
+            "encoding": "gsm7",
+            "units": 165,
+            "parts": 2,
+            "non_gsm": []
+          }
+        }
+      }
+    },
+    {
+      "name": "fallback_longer_than_values",
+      "why": "the fallback (18 code points) is longer than any real first name (5), so it is the worst case",
+      "content": {
+        "sms": "{{first_name|Değerli müşterimiz}}, sepetin seni bekliyor.",
+        "email_subject": "Sepette indirim",
+        "email_body": "Merhaba, sepetindeki ürünler seni bekliyor."
+      },
+      "lengths": {
+        "first_name": 5
+      },
+      "expect": {
+        "errors": [],
+        "measurement": {
+          "sms": {
+            "field": "sms",
+            "length": 57,
+            "worst_case": 42,
+            "limit": 160
+          },
+          "email_subject": {
+            "field": "email_subject",
+            "length": 15,
+            "worst_case": 15,
+            "limit": 80
+          },
+          "email_body": {
+            "field": "email_body",
+            "length": 43,
+            "worst_case": 43,
+            "limit": 2000
+          },
+          "sms_info": {
+            "encoding": "ucs2",
+            "units": 42,
+            "parts": 1,
+            "non_gsm": [
+              "ğ",
+              "ş"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "turkish_forces_ucs2",
+      "why": "ş, ı and İ are not GSM-7: UCS-2, 71 units is two parts (67 per part)",
+      "content": {
+        "sms": "Şule, İndirim fırsatı! aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "email_subject": "Sepette indirim",
+        "email_body": "Merhaba, sepetindeki ürünler seni bekliyor."
+      },
+      "lengths": {
+        "first_name": 11,
+        "last_name": 12,
+        "city": 10
+      },
+      "expect": {
+        "errors": [],
+        "measurement": {
+          "sms": {
+            "field": "sms",
+            "length": 71,
+            "worst_case": 71,
+            "limit": 160
+          },
+          "email_subject": {
+            "field": "email_subject",
+            "length": 15,
+            "worst_case": 15,
+            "limit": 80
+          },
+          "email_body": {
+            "field": "email_body",
+            "length": 43,
+            "worst_case": 43,
+            "limit": 2000
+          },
+          "sms_info": {
+            "encoding": "ucs2",
+            "units": 71,
+            "parts": 2,
+            "non_gsm": [
+              "Ş",
+              "İ",
+              "ı"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "gsm_extension_counts_two",
+      "why": "159 ASCII plus €: 160 code points (valid) but 161 septets, so two GSM-7 parts",
+      "content": {
+        "sms": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA€",
+        "email_subject": "Sepette indirim",
+        "email_body": "Merhaba, sepetindeki ürünler seni bekliyor."
+      },
+      "lengths": {
+        "first_name": 11,
+        "last_name": 12,
+        "city": 10
+      },
+      "expect": {
+        "errors": [],
+        "measurement": {
+          "sms": {
+            "field": "sms",
+            "length": 160,
+            "worst_case": 160,
+            "limit": 160
+          },
+          "email_subject": {
+            "field": "email_subject",
+            "length": 15,
+            "worst_case": 15,
+            "limit": 80
+          },
+          "email_body": {
+            "field": "email_body",
+            "length": 43,
+            "worst_case": 43,
+            "limit": 2000
+          },
+          "sms_info": {
+            "encoding": "gsm7",
+            "units": 161,
+            "parts": 2,
+            "non_gsm": []
+          }
+        }
+      }
+    },
+    {
+      "name": "emoji_is_one_code_point_two_units",
+      "why": "an emoji is 1 code point for the limit, 2 UTF-16 units for UCS-2 parts",
+      "content": {
+        "sms": "Merhaba 🎉",
+        "email_subject": "Sepette indirim",
+        "email_body": "Merhaba, sepetindeki ürünler seni bekliyor."
+      },
+      "lengths": {
+        "first_name": 11,
+        "last_name": 12,
+        "city": 10
+      },
+      "expect": {
+        "errors": [],
+        "measurement": {
+          "sms": {
+            "field": "sms",
+            "length": 9,
+            "worst_case": 9,
+            "limit": 160
+          },
+          "email_subject": {
+            "field": "email_subject",
+            "length": 15,
+            "worst_case": 15,
+            "limit": 80
+          },
+          "email_body": {
+            "field": "email_body",
+            "length": 43,
+            "worst_case": 43,
+            "limit": 2000
+          },
+          "sms_info": {
+            "encoding": "ucs2",
+            "units": 10,
+            "parts": 1,
+            "non_gsm": [
+              "🎉"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "unknown_placeholder",
+      "why": "{{email}} is not on the whitelist",
+      "content": {
+        "sms": "Merhaba {{email}}",
+        "email_subject": "Sepette indirim",
+        "email_body": "Merhaba, sepetindeki ürünler seni bekliyor."
+      },
+      "lengths": {
+        "first_name": 11,
+        "last_name": 12,
+        "city": 10
+      },
+      "expect": {
+        "errors": [
+          "sms:unknown_placeholder"
+        ],
+        "measurement": {
+          "sms": {
+            "field": "sms",
+            "length": 17,
+            "worst_case": 8,
+            "limit": 160
+          },
+          "email_subject": {
+            "field": "email_subject",
+            "length": 15,
+            "worst_case": 15,
+            "limit": 80
+          },
+          "email_body": {
+            "field": "email_body",
+            "length": 43,
+            "worst_case": 43,
+            "limit": 2000
+          },
+          "sms_info": {
+            "encoding": "gsm7",
+            "units": 8,
+            "parts": 1,
+            "non_gsm": []
+          }
+        }
+      }
+    },
+    {
+      "name": "malformed_placeholder",
+      "why": "an unclosed {{ is an error",
+      "content": {
+        "sms": "Merhaba {{first_name, indirim!",
+        "email_subject": "Sepette indirim",
+        "email_body": "Merhaba, sepetindeki ürünler seni bekliyor."
+      },
+      "lengths": {
+        "first_name": 11,
+        "last_name": 12,
+        "city": 10
+      },
+      "expect": {
+        "errors": [
+          "sms:malformed_placeholder"
+        ],
+        "measurement": {
+          "sms": {
+            "field": "sms",
+            "length": 30,
+            "worst_case": 30,
+            "limit": 160
+          },
+          "email_subject": {
+            "field": "email_subject",
+            "length": 15,
+            "worst_case": 15,
+            "limit": 80
+          },
+          "email_body": {
+            "field": "email_body",
+            "length": 43,
+            "worst_case": 43,
+            "limit": 2000
+          },
+          "sms_info": {
+            "encoding": "gsm7",
+            "units": 32,
+            "parts": 1,
+            "non_gsm": []
+          }
+        }
+      }
+    },
+    {
+      "name": "uppercase_placeholder_is_malformed",
+      "why": "names are lowercase snake_case",
+      "content": {
+        "sms": "Merhaba {{First_Name}}",
+        "email_subject": "Sepette indirim",
+        "email_body": "Merhaba, sepetindeki ürünler seni bekliyor."
+      },
+      "lengths": {
+        "first_name": 11,
+        "last_name": 12,
+        "city": 10
+      },
+      "expect": {
+        "errors": [
+          "sms:malformed_placeholder"
+        ],
+        "measurement": {
+          "sms": {
+            "field": "sms",
+            "length": 22,
+            "worst_case": 22,
+            "limit": 160
+          },
+          "email_subject": {
+            "field": "email_subject",
+            "length": 15,
+            "worst_case": 15,
+            "limit": 80
+          },
+          "email_body": {
+            "field": "email_body",
+            "length": 43,
+            "worst_case": 43,
+            "limit": 2000
+          },
+          "sms_info": {
+            "encoding": "gsm7",
+            "units": 26,
+            "parts": 1,
+            "non_gsm": []
+          }
+        }
+      }
+    },
+    {
+      "name": "url_not_allowed",
+      "why": "URLs are rejected unless their domain is allowlisted (default: empty list)",
+      "content": {
+        "sms": "Detaylar: https://ornek.com/kampanya",
+        "email_subject": "Sepette indirim",
+        "email_body": "Merhaba, sepetindeki ürünler seni bekliyor."
+      },
+      "lengths": {
+        "first_name": 11,
+        "last_name": 12,
+        "city": 10
+      },
+      "expect": {
+        "errors": [
+          "sms:url_not_allowed"
+        ],
+        "measurement": {
+          "sms": {
+            "field": "sms",
+            "length": 36,
+            "worst_case": 36,
+            "limit": 160
+          },
+          "email_subject": {
+            "field": "email_subject",
+            "length": 15,
+            "worst_case": 15,
+            "limit": 80
+          },
+          "email_body": {
+            "field": "email_body",
+            "length": 43,
+            "worst_case": 43,
+            "limit": 2000
+          },
+          "sms_info": {
+            "encoding": "gsm7",
+            "units": 36,
+            "parts": 1,
+            "non_gsm": []
+          }
+        }
+      }
+    },
+    {
+      "name": "url_allowed_subdomain",
+      "why": "a subdomain of an allowlisted domain is allowed",
+      "content": {
+        "sms": "Detaylar: https://www.ornek.com/kampanya",
+        "email_subject": "Sepette indirim",
+        "email_body": "Merhaba, sepetindeki ürünler seni bekliyor."
+      },
+      "lengths": {
+        "first_name": 11,
+        "last_name": 12,
+        "city": 10
+      },
+      "url_allowlist": [
+        "ornek.com"
+      ],
+      "expect": {
+        "errors": [],
+        "measurement": {
+          "sms": {
+            "field": "sms",
+            "length": 40,
+            "worst_case": 40,
+            "limit": 160
+          },
+          "email_subject": {
+            "field": "email_subject",
+            "length": 15,
+            "worst_case": 15,
+            "limit": 80
+          },
+          "email_body": {
+            "field": "email_body",
+            "length": 43,
+            "worst_case": 43,
+            "limit": 2000
+          },
+          "sms_info": {
+            "encoding": "gsm7",
+            "units": 40,
+            "parts": 1,
+            "non_gsm": []
+          }
+        }
+      }
+    },
+    {
+      "name": "www_url_not_allowed",
+      "why": "a www. address counts as a URL",
+      "content": {
+        "sms": "Sepetin seni bekliyor.",
+        "email_subject": "Sepette indirim",
+        "email_body": "Bilgi için www.ornek.com adresine bak."
+      },
+      "lengths": {
+        "first_name": 11,
+        "last_name": 12,
+        "city": 10
+      },
+      "expect": {
+        "errors": [
+          "email_body:url_not_allowed"
+        ],
+        "measurement": {
+          "sms": {
+            "field": "sms",
+            "length": 22,
+            "worst_case": 22,
+            "limit": 160
+          },
+          "email_subject": {
+            "field": "email_subject",
+            "length": 15,
+            "worst_case": 15,
+            "limit": 80
+          },
+          "email_body": {
+            "field": "email_body",
+            "length": 38,
+            "worst_case": 38,
+            "limit": 2000
+          },
+          "sms_info": {
+            "encoding": "gsm7",
+            "units": 22,
+            "parts": 1,
+            "non_gsm": []
+          }
+        }
+      }
+    },
+    {
+      "name": "newline_in_subject",
+      "why": "the subject is one line",
+      "content": {
+        "sms": "Sepetin seni bekliyor.",
+        "email_subject": "Sepette\nindirim",
+        "email_body": "Merhaba, sepetindeki ürünler seni bekliyor."
+      },
+      "lengths": {
+        "first_name": 11,
+        "last_name": 12,
+        "city": 10
+      },
+      "expect": {
+        "errors": [
+          "email_subject:newline_in_subject"
+        ],
+        "measurement": {
+          "sms": {
+            "field": "sms",
+            "length": 22,
+            "worst_case": 22,
+            "limit": 160
+          },
+          "email_subject": {
+            "field": "email_subject",
+            "length": 15,
+            "worst_case": 15,
+            "limit": 80
+          },
+          "email_body": {
+            "field": "email_body",
+            "length": 43,
+            "worst_case": 43,
+            "limit": 2000
+          },
+          "sms_info": {
+            "encoding": "gsm7",
+            "units": 22,
+            "parts": 1,
+            "non_gsm": []
+          }
+        }
+      }
+    },
+    {
+      "name": "tab_allowed_in_body_only",
+      "why": "a tab is allowed in the body, not in the SMS",
+      "content": {
+        "sms": "Sepet\tindirim",
+        "email_subject": "Sepette indirim",
+        "email_body": "Merhaba\tdünya"
+      },
+      "lengths": {
+        "first_name": 11,
+        "last_name": 12,
+        "city": 10
+      },
+      "expect": {
+        "errors": [
+          "sms:control_character"
+        ],
+        "measurement": {
+          "sms": {
+            "field": "sms",
+            "length": 13,
+            "worst_case": 13,
+            "limit": 160
+          },
+          "email_subject": {
+            "field": "email_subject",
+            "length": 15,
+            "worst_case": 15,
+            "limit": 80
+          },
+          "email_body": {
+            "field": "email_body",
+            "length": 13,
+            "worst_case": 13,
+            "limit": 2000
+          },
+          "sms_info": {
+            "encoding": "ucs2",
+            "units": 13,
+            "parts": 1,
+            "non_gsm": [
+              "\t"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "control_character",
+      "why": "a bell character is a control character",
+      "content": {
+        "sms": "Sepet \u0007 indirim",
+        "email_subject": "Sepette indirim",
+        "email_body": "Merhaba, sepetindeki ürünler seni bekliyor."
+      },
+      "lengths": {
+        "first_name": 11,
+        "last_name": 12,
+        "city": 10
+      },
+      "expect": {
+        "errors": [
+          "sms:control_character"
+        ],
+        "measurement": {
+          "sms": {
+            "field": "sms",
+            "length": 15,
+            "worst_case": 15,
+            "limit": 160
+          },
+          "email_subject": {
+            "field": "email_subject",
+            "length": 15,
+            "worst_case": 15,
+            "limit": 80
+          },
+          "email_body": {
+            "field": "email_body",
+            "length": 43,
+            "worst_case": 43,
+            "limit": 2000
+          },
+          "sms_info": {
+            "encoding": "ucs2",
+            "units": 15,
+            "parts": 1,
+            "non_gsm": [
+              "\u0007"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "empty_sms",
+      "why": "nothing may be empty, whitespace included",
+      "content": {
+        "sms": "   ",
+        "email_subject": "Sepette indirim",
+        "email_body": "Merhaba, sepetindeki ürünler seni bekliyor."
+      },
+      "lengths": {
+        "first_name": 11,
+        "last_name": 12,
+        "city": 10
+      },
+      "expect": {
+        "errors": [
+          "sms:required"
+        ],
+        "measurement": {
+          "sms": {
+            "field": "sms",
+            "length": 3,
+            "worst_case": 3,
+            "limit": 160
+          },
+          "email_subject": {
+            "field": "email_subject",
+            "length": 15,
+            "worst_case": 15,
+            "limit": 80
+          },
+          "email_body": {
+            "field": "email_body",
+            "length": 43,
+            "worst_case": 43,
+            "limit": 2000
+          },
+          "sms_info": {
+            "encoding": "gsm7",
+            "units": 3,
+            "parts": 1,
+            "non_gsm": []
+          }
+        }
+      }
+    },
+    {
+      "name": "subject_exactly_80_with_placeholder",
+      "why": "68 literal + {{city}} counted as 12 (the fallback 'Türkiye' is 7, the longest city 12) = 80",
+      "content": {
+        "sms": "Sepetin seni bekliyor.",
+        "email_subject": "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC{{city|Türkiye}}",
+        "email_body": "Merhaba, sepetindeki ürünler seni bekliyor."
+      },
+      "lengths": {
+        "city": 12
+      },
+      "expect": {
+        "errors": [],
+        "measurement": {
+          "sms": {
+            "field": "sms",
+            "length": 22,
+            "worst_case": 22,
+            "limit": 160
+          },
+          "email_subject": {
+            "field": "email_subject",
+            "length": 84,
+            "worst_case": 80,
+            "limit": 80
+          },
+          "email_body": {
+            "field": "email_body",
+            "length": 43,
+            "worst_case": 43,
+            "limit": 2000
+          },
+          "sms_info": {
+            "encoding": "gsm7",
+            "units": 22,
+            "parts": 1,
+            "non_gsm": []
+          }
+        }
+      }
+    },
+    {
+      "name": "subject_81_too_long",
+      "why": "81 code points",
+      "content": {
+        "sms": "Sepetin seni bekliyor.",
+        "email_subject": "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC",
+        "email_body": "Merhaba, sepetindeki ürünler seni bekliyor."
+      },
+      "lengths": {
+        "first_name": 11,
+        "last_name": 12,
+        "city": 10
+      },
+      "expect": {
+        "errors": [
+          "email_subject:too_long"
+        ],
+        "measurement": {
+          "sms": {
+            "field": "sms",
+            "length": 22,
+            "worst_case": 22,
+            "limit": 160
+          },
+          "email_subject": {
+            "field": "email_subject",
+            "length": 81,
+            "worst_case": 81,
+            "limit": 80
+          },
+          "email_body": {
+            "field": "email_body",
+            "length": 43,
+            "worst_case": 43,
+            "limit": 2000
+          },
+          "sms_info": {
+            "encoding": "gsm7",
+            "units": 22,
+            "parts": 1,
+            "non_gsm": []
+          }
+        }
+      }
+    },
+    {
+      "name": "body_over_2000",
+      "why": "the body limit is 2000 code points",
+      "content": {
+        "sms": "Sepetin seni bekliyor.",
+        "email_subject": "Sepette indirim",
+        "email_body": "ÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜ"
+      },
+      "lengths": {
+        "first_name": 11,
+        "last_name": 12,
+        "city": 10
+      },
+      "expect": {
+        "errors": [
+          "email_body:too_long"
+        ],
+        "measurement": {
+          "sms": {
+            "field": "sms",
+            "length": 22,
+            "worst_case": 22,
+            "limit": 160
+          },
+          "email_subject": {
+            "field": "email_subject",
+            "length": 15,
+            "worst_case": 15,
+            "limit": 80
+          },
+          "email_body": {
+            "field": "email_body",
+            "length": 2001,
+            "worst_case": 2001,
+            "limit": 2000
+          },
+          "sms_info": {
+            "encoding": "gsm7",
+            "units": 22,
+            "parts": 1,
+            "non_gsm": []
+          }
+        }
+      }
+    },
+    {
+      "name": "empty_sms_has_zero_parts",
+      "why": "measurement of an empty SMS (it is invalid, but counters must still render)",
+      "content": {
+        "sms": "",
+        "email_subject": "Sepette indirim",
+        "email_body": "Merhaba, sepetindeki ürünler seni bekliyor."
+      },
+      "lengths": {
+        "first_name": 11,
+        "last_name": 12,
+        "city": 10
+      },
+      "expect": {
+        "errors": [
+          "sms:required"
+        ],
+        "measurement": {
+          "sms": {
+            "field": "sms",
+            "length": 0,
+            "worst_case": 0,
+            "limit": 160
+          },
+          "email_subject": {
+            "field": "email_subject",
+            "length": 15,
+            "worst_case": 15,
+            "limit": 80
+          },
+          "email_body": {
+            "field": "email_body",
+            "length": 43,
+            "worst_case": 43,
+            "limit": 2000
+          },
+          "sms_info": {
+            "encoding": "gsm7",
+            "units": 0,
+            "parts": 0,
+            "non_gsm": []
+          }
+        }
+      }
+    },
+    {
+      "name": "two_fallbacks_malformed",
+      "why": "a placeholder has at most one fallback",
+      "content": {
+        "email_subject": "Sepette indirim",
+        "email_body": "Merhaba, sepetindeki ürünler seni bekliyor.",
+        "sms": "Merhaba {{first_name|a|b}}"
+      },
+      "lengths": {
+        "first_name": 11,
+        "last_name": 12,
+        "city": 10
+      },
+      "expect": {
+        "errors": [
+          "sms:malformed_placeholder"
+        ],
+        "measurement": {
+          "sms": {
+            "field": "sms",
+            "length": 26,
+            "worst_case": 26,
+            "limit": 160
+          },
+          "email_subject": {
+            "field": "email_subject",
+            "length": 15,
+            "worst_case": 15,
+            "limit": 80
+          },
+          "email_body": {
+            "field": "email_body",
+            "length": 43,
+            "worst_case": 43,
+            "limit": 2000
+          },
+          "sms_info": {
+            "encoding": "gsm7",
+            "units": 32,
+            "parts": 1,
+            "non_gsm": []
+          }
+        }
+      }
+    },
+    {
+      "name": "stray_closing_braces_malformed",
+      "why": "}} without {{ is an error",
+      "content": {
+        "email_subject": "Sepette indirim",
+        "email_body": "Merhaba, sepetindeki ürünler seni bekliyor.",
+        "sms": "Merhaba }} dünya"
+      },
+      "lengths": {
+        "first_name": 11,
+        "last_name": 12,
+        "city": 10
+      },
+      "expect": {
+        "errors": [
+          "sms:malformed_placeholder"
+        ],
+        "measurement": {
+          "sms": {
+            "field": "sms",
+            "length": 16,
+            "worst_case": 16,
+            "limit": 160
+          },
+          "email_subject": {
+            "field": "email_subject",
+            "length": 15,
+            "worst_case": 15,
+            "limit": 80
+          },
+          "email_body": {
+            "field": "email_body",
+            "length": 43,
+            "worst_case": 43,
+            "limit": 2000
+          },
+          "sms_info": {
+            "encoding": "gsm7",
+            "units": 18,
+            "parts": 1,
+            "non_gsm": []
+          }
+        }
+      }
+    }
+  ]
+}

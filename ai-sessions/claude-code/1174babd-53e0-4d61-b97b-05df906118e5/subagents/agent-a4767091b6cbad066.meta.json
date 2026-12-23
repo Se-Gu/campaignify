@@ -1,0 +1,1 @@
+{"agentType":"general-purpose","description":"W3-llm-content agent","toolUseId":"toolu_01BWAP7kfJe6hv6HBbKaYEYB","spawnDepth":1,"requestShape":"background","requestNonInteractive":true,"model":"opus","effort":"medium","pickedEffortModel":"claude-opus-5-5","worktreeCleanlyRemoved":true}
