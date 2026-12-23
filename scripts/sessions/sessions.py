@@ -53,6 +53,8 @@ STUB_KEYS = {"type", "sessionId", "timestamp", "id", "hash", "shapeHash", "versi
 # Harness events, by subtype. compact_boundary marks a context compaction; its
 # metadata lists the account's organisations, which are masked.
 SYSTEM_KEEP = {"compact_boundary"}
+# Kept as a record that it happened, content removed.
+SYSTEM_REDACT_CONTENT = {"voice_call_talk"}
 # Account identifiers.
 IDENTITY_FIELDS = {
     "session-owner": ("accountUuid", "organizationUuid"),
@@ -62,6 +64,7 @@ ATTACH_KEEP = {
     "date", "model", "auto_mode", "queued_command", "command_permissions",
     "remote_session_change", "deferred_tools_record", "total_tokens_reminder",
     "thinking_drop", "model_call",  # model_call: params, message uuids, usage; no content
+    "task_status",  # this session's own subagent: id, status, summary of its work here
 }
 # Harness context describing the user's wider environment (system prompt,
 # instruction files, tool/skill/agent/MCP listings, working directories).
@@ -71,7 +74,8 @@ ATTACH_REDACT = {
     "credential_org",
 }
 # Kept only for files and skills inside the repo (or bundled with Claude Code).
-ATTACH_SPECIAL = {"instructions", "session_context", "compact_file_reference", "invoked_skills"}
+ATTACH_SPECIAL = {"instructions", "session_context", "compact_file_reference", "invoked_skills",
+                  "edited_text_file"}
 
 # MCP connector tools read account-level data (mail, drive, the user's other
 # artifacts, ...). Their results are dropped unless the tool is needed for this
@@ -202,6 +206,13 @@ def redact_entry(e: dict, repo: Path, tools: dict[str, str]) -> dict:
         return stub
     if t == "system":
         st = e.get("subtype")
+        if st in SYSTEM_REDACT_CONTENT:
+            e["content"] = "[redacted: voice call record; speech recognition can pick up other voices and background talk. The user's instructions are in the user messages.]"
+            return e
+        if st == "api_error":
+            # A retried API call; the details carry account rate-limit data.
+            e["error"] = {"redacted": "API error details"}
+            return e
         if st not in SYSTEM_KEEP:
             raise Fail(f"unclassified system subtype {st!r}: review it and add it to the policy in sessions.py")
         meta = e.get("compactMetadata") or {}
@@ -240,6 +251,14 @@ def redact_entry(e: dict, repo: Path, tools: dict[str, str]) -> dict:
         if at == "compact_file_reference":
             if not _inside(a.get("filename", ""), repo):
                 a["filename"] = a["displayPath"] = "[redacted: file outside this project]"
+            return e
+        if at == "edited_text_file":
+            # A note that a file read earlier changed on disk, with a snippet.
+            if not _inside(a.get("filename", ""), repo):
+                e["attachment"] = {"type": at, "filename": "[redacted: file outside this project]",
+                                   "snippet": "[redacted]"}
+                if "rendered" in e:
+                    e["rendered"] = [{"content": "[redacted: file outside this project]"}]
             return e
         if at == "invoked_skills":
             own = lambda s: str(s.get("path", "")).startswith("bundled:") or _inside(str(s.get("path", "")), repo)
