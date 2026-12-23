@@ -1,0 +1,48 @@
+# Ambiguous briefs: something is left open, so a good answer commits to a
+# stated interpretation (assumptions must be non-empty) instead of guessing
+# silently. The gold rule is the interpretation the prompt tells the model to
+# take (30 days when no window is given).
+- id: amb-01-abandoned-cart-tr
+  category: ambiguity
+  language: tr
+  brief: |-
+    Sepetini terk eden Ankara müşterilerine bir hatırlatma gönderelim.
+  gold:
+    groups:
+      - operator: and
+        conditions:
+          - {type: attribute_text, attribute: city, operator: is, values: [Ankara]}
+          - {type: event, event: item_added_to_cart, count_operator: gte, count: 1, in_the_last_days: 30}
+          - {type: event, event: purchase, count_operator: eq, count: 0, in_the_last_days: 30}
+  expect:
+    assumptions: true
+
+- id: amb-02-recent-buyers-en
+  category: ambiguity
+  language: en
+  brief: |-
+    Re-engage our recent buyers in İzmir.
+  gold:
+    groups:
+      - operator: and
+        conditions:
+          - {type: attribute_text, attribute: city, operator: is, values: [İzmir]}
+          - {type: event, event: purchase, count_operator: gte, count: 1, in_the_last_days: 30}
+  expect:
+    assumptions: true
+
+# No audience criteria at all. "Every user" is expressed as a count of at
+# least 0, which any user satisfies; a differently written "everyone" (for
+# example views >= 0 in 365 days) selects the same people and scores the same.
+- id: amb-03-everyone-en
+  category: ambiguity
+  language: en
+  brief: |-
+    Announce our new winter collection to all customers.
+  gold:
+    groups:
+      - operator: and
+        conditions:
+          - {type: event, event: purchase, count_operator: gte, count: 0, in_the_last_days: 365}
+  expect:
+    assumptions: true

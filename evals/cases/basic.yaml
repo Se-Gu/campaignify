@@ -1,0 +1,64 @@
+# Basic briefs: one clear audience, one clear window. Every field a careful
+# reader would put in the rule is stated in the brief.
+- id: basic-01-sample-tr
+  category: basic
+  language: tr
+  brief: |-
+    İstanbul'da son 30 günde sepete ürün ekleyip satın almayan kullanıcılara %20 indirim içeren bir kampanya hazırla.
+  gold:
+    groups:
+      - operator: and
+        conditions:
+          - {type: attribute_text, attribute: city, operator: is, values: [İstanbul]}
+          - {type: event, event: item_added_to_cart, count_operator: gte, count: 1, in_the_last_days: 30}
+          - {type: event, event: purchase, count_operator: eq, count: 0, in_the_last_days: 30}
+
+- id: basic-02-cart-offer-en
+  category: basic
+  language: en
+  brief: |-
+    Customers in Ankara who added something to their cart in the last 14 days but didn't buy. Offer them 10% off.
+  gold:
+    groups:
+      - operator: and
+        conditions:
+          - {type: attribute_text, attribute: city, operator: is, values: [Ankara]}
+          - {type: event, event: item_added_to_cart, count_operator: gte, count: 1, in_the_last_days: 14}
+          - {type: event, event: purchase, count_operator: eq, count: 0, in_the_last_days: 14}
+
+- id: basic-03-recent-buyers-en
+  category: basic
+  language: en
+  brief: |-
+    Everyone in İzmir who purchased in the last 30 days. Thank them for their order.
+  gold:
+    groups:
+      - operator: and
+        conditions:
+          - {type: attribute_text, attribute: city, operator: is, values: [İzmir]}
+          - {type: event, event: purchase, count_operator: gte, count: 1, in_the_last_days: 30}
+
+- id: basic-04-viewers-tr
+  category: basic
+  language: tr
+  brief: |-
+    Son 7 gün içinde ürün sayfasını görüntüleyen Bursa'daki müşterilere hatırlatma mesajı gönder.
+  gold:
+    groups:
+      - operator: and
+        conditions:
+          - {type: attribute_text, attribute: city, operator: is, values: [Bursa]}
+          - {type: event, event: product_detail_page_view, count_operator: gte, count: 1, in_the_last_days: 7}
+
+- id: basic-05-gender-age-tr
+  category: basic
+  language: tr
+  brief: |-
+    30 yaş ve üzeri kadın müşterilerden son 60 günde satın alanlara teşekkür mesajı gönder.
+  gold:
+    groups:
+      - operator: and
+        conditions:
+          - {type: attribute_text, attribute: gender, operator: is, values: [female]}
+          - {type: attribute_number, attribute: age, operator: gte, value: 30}
+          - {type: event, event: purchase, count_operator: gte, count: 1, in_the_last_days: 60}
