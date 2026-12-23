@@ -36,6 +36,8 @@ func anthropicConfig() platform.LLMConfig {
 type fakeAPI struct {
 	status int
 	body   string
+	// contentType defaults to application/json; streams use text/event-stream.
+	contentType string
 
 	mu      sync.Mutex
 	calls   int
@@ -55,7 +57,11 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.request = nil
 	_ = json.Unmarshal(raw, &f.request)
 	f.mu.Unlock()
-	w.Header().Set("Content-Type", "application/json")
+	ct := f.contentType
+	if ct == "" {
+		ct = "application/json"
+	}
+	w.Header().Set("Content-Type", ct)
 	w.WriteHeader(f.status)
 	_, _ = io.WriteString(w, f.body)
 }
@@ -215,13 +221,6 @@ func TestAnthropicRefusesPrefillWithoutCallingTheAPI(t *testing.T) {
 	defer f.mu.Unlock()
 	if f.calls != 0 {
 		t.Fatalf("the API was called %d time(s)", f.calls)
-	}
-}
-
-func TestAnthropicStreamIsNotBuiltYet(t *testing.T) {
-	_, client := newFakeAPI(t, http.StatusOK, "")
-	if _, err := client.Stream(context.Background(), segmentRequest()); !errors.Is(err, llm.ErrStreamNotBuilt) {
-		t.Fatalf("Stream err = %v, want ErrStreamNotBuilt", err)
 	}
 }
 

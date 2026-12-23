@@ -5,17 +5,19 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
 	"github.com/anthropics/anthropic-sdk-go/v2/option"
+	"github.com/anthropics/anthropic-sdk-go/v2/packages/ssestream"
 
 	"github.com/Se-Gu/campaignify/backend/internal/platform"
 )
 
-// ErrStreamNotBuilt is what Anthropic.Stream returns until Wave 3 builds
-// streaming. With a key set, segments work and copy generation fails loudly
-// instead of silently falling back to the mock.
-var ErrStreamNotBuilt = errors.New("llm: streaming from the Anthropic API is not implemented yet (Wave 3); copy generation needs LLM_PROVIDER=mock for now")
+// errStreamEnded is what a stream reports when the connection closed before
+// the API's message_stop event: the text so far is incomplete, whatever it
+// looks like, and must never be parsed.
+var errStreamEnded = errors.New("llm: anthropic stream ended before message_stop")
 
 // Anthropic is the Client backed by the Claude Messages API (architecture
 // §7.4). Every request carries, from configuration only:
@@ -72,9 +74,117 @@ func (a *Anthropic) Complete(ctx context.Context, req Request) (Response, error)
 	return a.response(msg)
 }
 
-// Stream is not built until Wave 3.
-func (a *Anthropic) Stream(context.Context, Request) (Stream, error) {
-	return nil, ErrStreamNotBuilt
+// Stream makes one streaming Messages call on the stable endpoint, with
+// exactly the request Complete sends. It yields only text deltas (thinking
+// is never forwarded). The final stop_reason is checked when the stream ends,
+// before the text counts as complete: Err is then a *StopError for refusal,
+// max_tokens or a full context window, as for Complete. There is no
+// server-side refusal fallback (decided at Gate 1).
+//
+// The SDK reports an HTTP error status (and an API "error" event) through
+// the stream's Err, so a failed call shows up on the first Next.
+func (a *Anthropic) Stream(ctx context.Context, req Request) (Stream, error) {
+	params, err := a.params(req)
+	if err != nil {
+		return nil, err
+	}
+	return &anthropicStream{a: a, model: a.model, events: a.client.Messages.NewStreaming(ctx, params)}, nil
+}
+
+// anthropicStream reads the Messages SSE events and keeps what the final
+// Response needs: the text blocks, the model, the usage and the stop reason.
+// It does not use the SDK's Message.Accumulate, so an unknown future block
+// or delta type can never fail a stream whose text is fine.
+type anthropicStream struct {
+	a      *Anthropic
+	events *ssestream.Stream[anthropic.MessageStreamEventUnion]
+
+	cur     string
+	text    strings.Builder
+	model   string
+	usage   Usage
+	stop    anthropic.StopReason
+	stopped bool // message_stop was seen
+
+	done      bool
+	err       error
+	resp      Response
+	closeOnce sync.Once
+}
+
+func (s *anthropicStream) Next() bool {
+	for !s.done {
+		if !s.events.Next() {
+			s.finish()
+			return false
+		}
+		ev := s.events.Current()
+		switch ev.Type {
+		case "message_start":
+			if ev.Message.Model != "" {
+				s.model = string(ev.Message.Model)
+			}
+			s.usage.InputTokens = int(ev.Message.Usage.InputTokens)
+			s.usage.OutputTokens = int(ev.Message.Usage.OutputTokens)
+		case "content_block_delta":
+			// Only text deltas reach the caller; thinking and signature
+			// deltas are skipped.
+			if ev.Delta.Type == "text_delta" && ev.Delta.Text != "" {
+				s.cur = ev.Delta.Text
+				s.text.WriteString(s.cur)
+				return true
+			}
+		case "message_delta":
+			if ev.Delta.StopReason != "" {
+				s.stop = ev.Delta.StopReason
+			}
+			// Usage in message_delta is cumulative; a zero means "not
+			// reported", so it never lowers what message_start gave.
+			if n := int(ev.Usage.InputTokens); n > 0 {
+				s.usage.InputTokens = n
+			}
+			if n := int(ev.Usage.OutputTokens); n > 0 {
+				s.usage.OutputTokens = n
+			}
+		case "message_stop":
+			s.stopped = true
+		}
+	}
+	return false
+}
+
+// finish runs once, when the event stream is exhausted: a transport error
+// wins, a stream that was cut short is an error, and only a complete stream
+// gets its stop reason checked and its text released.
+func (s *anthropicStream) finish() {
+	s.done = true
+	if err := s.events.Err(); err != nil {
+		s.err = fmt.Errorf("llm: anthropic stream: %w", err)
+		return
+	}
+	if !s.stopped {
+		s.err = errStreamEnded
+		return
+	}
+	s.resp, s.err = s.a.finishResponse(s.stop, s.text.String(), s.model, s.usage)
+}
+
+func (s *anthropicStream) Delta() string { return s.cur }
+
+func (s *anthropicStream) Err() error { return s.err }
+
+func (s *anthropicStream) Response() Response {
+	if !s.done || s.err != nil {
+		return Response{}
+	}
+	return s.resp
+}
+
+func (s *anthropicStream) Close() error {
+	s.done = true
+	var err error
+	s.closeOnce.Do(func() { err = s.events.Close() })
+	return err
 }
 
 // params builds the request body. It refuses a trailing assistant message
@@ -119,23 +229,28 @@ func (a *Anthropic) params(req Request) (anthropic.MessageNewParams, error) {
 // response checks the stop reason first, and only then reads the text.
 func (a *Anthropic) response(msg *anthropic.Message) (Response, error) {
 	usage := Usage{InputTokens: int(msg.Usage.InputTokens), OutputTokens: int(msg.Usage.OutputTokens)}
-	model := msg.Model
+	return a.finishResponse(msg.StopReason, textOf(msg), string(msg.Model), usage)
+}
+
+// finishResponse is the one place a stop reason is mapped, for Complete and
+// Stream alike.
+func (a *Anthropic) finishResponse(stop anthropic.StopReason, text, model string, usage Usage) (Response, error) {
 	if model == "" {
 		model = a.model
 	}
-	switch msg.StopReason {
+	switch stop {
 	case anthropic.StopReasonEndTurn:
-		return Response{Text: textOf(msg), Model: model, Usage: usage}, nil
+		return Response{Text: text, Model: model, Usage: usage}, nil
 	case anthropic.StopReasonRefusal:
-		return Response{}, &StopError{Reason: StopRefusal, Partial: textOf(msg), Model: model, Usage: usage}
+		return Response{}, &StopError{Reason: StopRefusal, Partial: text, Model: model, Usage: usage}
 	case anthropic.StopReasonMaxTokens, anthropic.StopReasonModelContextWindowExceeded:
 		// Both cut the output short: it is incomplete and never parsed.
-		return Response{}, &StopError{Reason: StopMaxTokens, Partial: textOf(msg), Model: model, Usage: usage}
+		return Response{}, &StopError{Reason: StopMaxTokens, Partial: text, Model: model, Usage: usage}
 	}
 	// stop_sequence, tool_use and pause_turn cannot happen without stop
 	// sequences or tools; schema_enforcement_failed means the API could not
 	// hold the schema. None yields trustworthy output.
-	return Response{}, fmt.Errorf("llm: anthropic stopped with unexpected stop_reason %q", msg.StopReason)
+	return Response{}, fmt.Errorf("llm: anthropic stopped with unexpected stop_reason %q", stop)
 }
 
 // textOf joins the text blocks; thinking blocks are skipped.
