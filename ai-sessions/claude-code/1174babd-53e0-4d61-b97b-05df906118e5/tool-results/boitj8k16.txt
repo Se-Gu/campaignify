@@ -1,0 +1,1121 @@
+<script setup lang="ts">
+// The group builder (architecture §10, D12): edits a local draft of the rule
+// with options taken only from the schema, mirrors the backend's validation
+// for instant feedback, and emits `save` with the whole rule only when the
+// mirror finds nothing. The flow owns the request (see contract.ts).
+import { computed, nextTick, ref, useId, watch } from 'vue'
+import type { Condition, FieldError } from '../../api/types.ts'
+import { TESTIDS } from '../../testids.ts'
+import BuilderErrors from './BuilderErrors.vue'
+import type { SegmentBuilderEmits, SegmentBuilderProps } from './contract.ts'
+import { canon, clone, newCondition, toRule, type BuilderError } from './draft.ts'
+import { validateRule, type LooseCondition, type LooseRule } from './mirror.ts'
+
+const props = defineProps<SegmentBuilderProps>()
+const emit = defineEmits<SegmentBuilderEmits>()
+
+const uid = useId()
+const root = ref<HTMLElement | null>(null)
+const summary = ref<HTMLElement | null>(null)
+
+// ---- the draft ----
+// Reset whenever the `rule` prop changes (a saved or regenerated segment).
+const draft = ref<LooseRule>(clone(props.rule))
+const attempted = ref(false)
+watch(
+  () => props.rule,
+  (rule) => {
+    draft.value = clone(rule)
+    attempted.value = false
+  },
+)
+
+const isDirty = computed(() => canon(draft.value) !== canon(props.rule))
+watch(isDirty, (d) => emit('dirty', d))
+
+const lim = computed(() => props.schema.limits)
+const locked = computed(() => props.disabled === true || props.saving === true)
+const textAttrs = computed(() => props.schema.attributes.filter((a) => a.type === 'attribute_text'))
+const numberAttrs = computed(() => props.schema.attributes.filter((a) => a.type === 'attribute_number'))
+const nameLength = computed(() => [...(draft.value.segment_name ?? '')].length)
+
+// ---- errors: the mirror's, and the server's until the draft moves on ----
+const localErrors = computed(() => validateRule(draft.value, props.schema))
+
+// The server's errors describe the draft that was saved. Once the draft
+// differs from the one they arrived with, their paths may no longer apply.
+const serverBasis = ref('')
+watch(
+  () => props.errors,
+  () => {
+    serverBasis.value = canon(draft.value)
+  },
+  { immediate: true },
+)
+const serverErrors = computed<FieldError[]>(() =>
+  props.errors && props.errors.length > 0 && serverBasis.value === canon(draft.value) ? props.errors : [],
+)
+
+const allErrors = computed<BuilderError[]>(() => {
+  const seen = new Set<string>()
+  const out: BuilderError[] = []
+  const take = (list: FieldError[], source: BuilderError['source']) => {
+    for (const e of list) {
+      const key = `${e.path}|${e.code}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      out.push({ ...e, source })
+    }
+  }
+  take(serverErrors.value, 'server')
+  take(localErrors.value, 'local')
+  return out
+})
+
+// Each error goes where its path points; a path with no place in the draft
+// (or none at all) lands in `general`, so nothing is hidden.
+const COND_PATH = /^groups\[(\d+)\]\.conditions\[(\d+)\](\.|$)/
+const GROUP_PATH = /^groups\[(\d+)\](\.|$)/
+const placed = computed(() => {
+  const name: BuilderError[] = []
+  const groupsOp: BuilderError[] = []
+  const general: BuilderError[] = []
+  const byGroup = new Map<number, BuilderError[]>()
+  const byCond = new Map<string, BuilderError[]>()
+  const push = <K>(m: Map<K, BuilderError[]>, k: K, e: BuilderError) => m.set(k, [...(m.get(k) ?? []), e])
+  for (const e of allErrors.value) {
+    const c = COND_PATH.exec(e.path)
+    const g = GROUP_PATH.exec(e.path)
+    if (e.path === 'segment_name') name.push(e)
+    else if (e.path === 'groups_operator') groupsOp.push(e)
+    else if (c && draft.value.groups[Number(c[1])]?.conditions[Number(c[2])]) push(byCond, `${c[1]}.${c[2]}`, e)
+    else if (g && !c && draft.value.groups[Number(g[1])]) push(byGroup, Number(g[1]), e)
+    else general.push(e)
+  }
+  return { name, groupsOp, general, byGroup, byCond }
+})
+const condErrors = (gi: number, ci: number) => placed.value.byCond.get(`${gi}.${ci}`) ?? []
+const groupErrors = (gi: number) => placed.value.byGroup.get(gi) ?? []
+
+/** Does an error sit on this field (or on one of its values)? */
+function bad(gi: number, ci: number, field: string): boolean {
+  const p = `groups[${gi}].conditions[${ci}].${field}`
+  return condErrors(gi, ci).some((e) => e.path === p || e.path.startsWith(`${p}[`))
+}
+const badValue = (gi: number, ci: number, vi: number) =>
+  condErrors(gi, ci).some((e) => e.path === `groups[${gi}].conditions[${ci}].values[${vi}]`)
+
+// ---- ids ----
+const cid = (gi: number, ci: number, part: string) => `${uid}-g${gi}-c${ci}-${part}`
+const gid = (gi: number, part: string) => `${uid}-g${gi}-${part}`
+
+// ---- editing ----
+async function focusSoon(selector: string) {
+  await nextTick()
+  root.value?.querySelector<HTMLElement>(selector)?.focus()
+}
+const condSelector = (gi: number, ci: number) =>
+  `[data-group-index="${gi}"] [data-condition-index="${ci}"] select, [data-group-index="${gi}"] [data-condition-index="${ci}"] input`
+
+const canAddGroup = computed(() => draft.value.groups.length < lim.value.max_groups)
+function addGroup() {
+  if (locked.value || !canAddGroup.value) return
+  draft.value.groups.push({ operator: 'and', conditions: [newCondition(props.schema, 'attribute_text')] })
+  void focusSoon(condSelector(draft.value.groups.length - 1, 0))
+}
+function removeGroup(gi: number) {
+  if (locked.value || draft.value.groups.length <= 1) return
+  draft.value.groups.splice(gi, 1)
+  void focusSoon(`[data-testid="${TESTIDS.builderAddGroup}"]`)
+}
+
+const canAddCondition = (gi: number) =>
+  (draft.value.groups[gi]?.conditions.length ?? 0) < lim.value.max_conditions_per_group
+function addCondition(gi: number) {
+  const g = draft.value.groups[gi]
+  if (locked.value || !g || !canAddCondition(gi)) return
+  g.conditions.push(newCondition(props.schema, 'attribute_text'))
+  void focusSoon(condSelector(gi, g.conditions.length - 1))
+}
+function removeCondition(gi: number, ci: number) {
+  const g = draft.value.groups[gi]
+  if (locked.value || !g || g.conditions.length <= 1) return
+  g.conditions.splice(ci, 1)
+  void focusSoon(condSelector(gi, Math.min(ci, g.conditions.length - 1)))
+}
+
+function setType(gi: number, ci: number, value: string) {
+  const type = value as Condition['type']
+  const g = draft.value.groups[gi]
+  if (!g || g.conditions[ci]?.type === type) return
+  g.conditions[ci] = newCondition(props.schema, type)
+}
+function setAttribute(cond: LooseCondition, name: string) {
+  cond.attribute = name
+  const a = props.schema.attributes.find((x) => x.name === name)
+  if (!a) return
+  if (cond.type === 'attribute_text') {
+    const first = a.values?.[0]?.value
+    cond.values = first === undefined ? [] : [first] // another attribute, other options
+  } else if (cond.type === 'attribute_number' && typeof cond.value === 'number' && a.min !== undefined && a.max !== undefined) {
+    cond.value = Math.min(Math.max(cond.value, a.min), a.max)
+  }
+}
+function toggleValue(cond: LooseCondition, value: string, checked: boolean) {
+  const values = cond.values ?? []
+  if (checked) {
+    if (!values.includes(value) && values.length < lim.value.max_values) cond.values = [...values, value]
+  } else {
+    cond.values = values.filter((v) => v !== value)
+  }
+}
+const selected = (e: Event) => (e.target as HTMLSelectElement).value
+const onToggle = (cond: LooseCondition, value: string, e: Event) =>
+  toggleValue(cond, value, (e.target as HTMLInputElement).checked)
+
+/** An empty box is "no value yet" (the mirror says required); anything else is the number typed. */
+function setNumber(cond: LooseCondition, key: 'value' | 'count' | 'in_the_last_days', e: Event) {
+  const raw = (e.target as HTMLInputElement).value.trim()
+  cond[key] = raw === '' ? undefined : Number(raw)
+}
+
+/** The offered options plus any value the draft holds that the schema does not offer, so it can be unchecked. */
+function valueOptions(cond: LooseCondition): { value: string; label: string; offered: boolean }[] {
+  const offered = props.schema.attributes.find((a) => a.name === cond.attribute)?.values ?? []
+  const extra = (cond.values ?? []).filter((v) => !offered.some((o) => o.value === v))
+  return [
+    ...offered.map((o) => ({ ...o, offered: true })),
+    ...[...new Set(extra)].map((v) => ({ value: v, label: v, offered: false })),
+  ]
+}
+const numberAttr = (cond: LooseCondition) => numberAttrs.value.find((a) => a.name === cond.attribute)
+const joinerOf = (op: string | undefined) => (op === 'or' ? 'OR' : 'AND')
+
+// ---- save ----
+function onSave() {
+  if (locked.value) return
+  attempted.value = true
+  if (localErrors.value.length > 0) {
+    void nextTick(() => summary.value?.focus())
+    return
+  }
+  emit('save', toRule(draft.value))
+}
+</script>
+
+<template>
+  <div ref="root" class="builder" :data-testid="TESTIDS.builder" :data-dirty="isDirty">
+    <fieldset class="locked" :disabled="locked">
+      <legend class="sr-only">Edit the audience rule</legend>
+
+      <div class="field name-field">
+        <label :for="`${uid}-name`">Segment name</label>
+        <input
+          :id="`${uid}-name`"
+          v-model="draft.segment_name"
+          type="text"
+          autocomplete="off"
+          :aria-invalid="placed.name.length > 0"
+          :aria-describedby="`${uid}-name-hint`"
+        />
+        <p :id="`${uid}-name-hint`" class="hint tabular" :class="{ over: nameLength > lim.max_segment_name_length }">
+          {{ nameLength }} / {{ lim.max_segment_name_length }}
+        </p>
+        <BuilderErrors :errors="placed.name" />
+      </div>
+
+      <div class="field operator-field">
+        <label :for="`${uid}-groups-op`">The audience is people who match</label>
+        <select :id="`${uid}-groups-op`" v-model="draft.groups_operator" :aria-invalid="placed.groupsOp.length > 0">
+          <option v-for="o in schema.logic" :key="o.value" :value="o.value">{{ o.label }}</option>
+        </select>
+        <span class="hint">these groups</span>
+        <BuilderErrors :errors="placed.groupsOp" />
+      </div>
+
+      <ol class="groups">
+        <li
+          v-for="(group, gi) in draft.groups"
+          :key="gi"
+          class="group"
+          :data-testid="TESTIDS.builderGroup"
+          :data-group-index="gi"
+          :aria-labelledby="gid(gi, 'title')"
+        >
+          <p v-if="gi > 0" class="joiner joiner-groups" aria-hidden="true">{{ joinerOf(draft.groups_operator) }}</p>
+          <div class="group-head">
+            <h3 :id="gid(gi, 'title')">Group {{ gi + 1 }}</h3>
+            <div class="field inline">
+              <label :for="gid(gi, 'op')">Match</label>
+              <select :id="gid(gi, 'op')" v-model="group.operator" :aria-invalid="groupErrors(gi).some((e) => e.path.endsWith('.operator'))">
+                <option v-for="o in schema.logic" :key="o.value" :value="o.value">{{ o.label }}</option>
+              </select>
+              <span class="hint">these conditions</span>
+            </div>
+            <button
+              type="button"
+              class="btn btn-quiet"
+              data-action="remove-group"
+              :disabled="draft.groups.length <= 1"
+              :aria-label="`Remove group ${gi + 1}`"
+              @click="removeGroup(gi)"
+            >
+              Remove group
+            </button>
+          </div>
+          <BuilderErrors :errors="groupErrors(gi)" />
+
+          <ol class="conditions">
+            <li
+              v-for="(cond, ci) in group.conditions"
+              :key="ci"
+              class="condition"
+              role="group"
+              :aria-labelledby="cid(gi, ci, 'title')"
+              :data-testid="TESTIDS.builderCondition"
+              :data-condition-index="ci"
+              :data-type="cond.type"
+            >
+              <div class="condition-head">
+                <span :id="cid(gi, ci, 'title')" class="condition-title">
+                  Condition {{ ci + 1 }}<span class="sr-only"> of group {{ gi + 1 }}</span>
+                </span>
+                <span v-if="ci > 0" class="joiner" aria-hidden="true">{{ joinerOf(group.operator) }}</span>
+                <button
+                  type="button"
+                  class="btn btn-quiet"
+                  :data-testid="TESTIDS.builderRemoveCondition"
+                  :disabled="group.conditions.length <= 1"
+                  :aria-label="`Remove condition ${ci + 1} of group ${gi + 1}`"
+                  @click="removeCondition(gi, ci)"
+                >
+                  Remove
+                </button>
+              </div>
+
+              <div class="controls">
+                <div class="field">
+                  <label :for="cid(gi, ci, 'type')">Kind</label>
+                  <select
+                    :id="cid(gi, ci, 'type')"
+                    :value="cond.type"
+                    :aria-invalid="bad(gi, ci, 'type')"
+                    @change="setType(gi, ci, selected($event))"
+                  >
+                    <option v-for="o in schema.condition_types" :key="o.value" :value="o.value">{{ o.label }}</option>
+                  </select>
+                </div>
+
+                <!-- text attribute: a field, "is one of / is none of", and a picker of the schema's values -->
+                <template v-if="cond.type === 'attribute_text'">
+                  <div class="field">
+                    <label :for="cid(gi, ci, 'attribute')">Field</label>
+                    <select
+                      :id="cid(gi, ci, 'attribute')"
+                      :value="cond.attribute"
+                      :aria-invalid="bad(gi, ci, 'attribute')"
+                      @change="setAttribute(cond, selected($event))"
+                    >
+                      <option v-for="a in textAttrs" :key="a.name" :value="a.name">{{ a.label }}</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label :for="cid(gi, ci, 'operator')">Is</label>
+                    <select :id="cid(gi, ci, 'operator')" v-model="cond.operator" :aria-invalid="bad(gi, ci, 'operator')">
+                      <option v-for="o in schema.text_operators" :key="o.value" :value="o.value">{{ o.label }}</option>
+                    </select>
+                  </div>
+                  <fieldset class="values" :aria-invalid="bad(gi, ci, 'values')" :data-field="'values'">
+                    <legend>
+                      Values
+                      <span class="hint tabular">{{ (cond.values ?? []).length }} of up to {{ lim.max_values }}</span>
+                    </legend>
+                    <label
+                      v-for="(o, oi) in valueOptions(cond)"
+                      :key="o.value"
+                      class="value-option"
+                      :class="{ invalid: !o.offered || badValue(gi, ci, (cond.values ?? []).indexOf(o.value)) }"
+                    >
+                      <input
+                        type="checkbox"
+                        :name="cid(gi, ci, 'values')"
+                        :value="o.value"
+                        :data-value-index="oi"
+                        :checked="(cond.values ?? []).includes(o.value)"
+                        :disabled="!(cond.values ?? []).includes(o.value) && (cond.values ?? []).length >= lim.max_values"
+                        @change="onToggle(cond, o.value, $event)"
+                      />
+                      <span>{{ o.label }}<template v-if="!o.offered">{{ ' (not offered)' }}</template></span>
+                    </label>
+                  </fieldset>
+                </template>
+
+                <!-- number attribute: a field, a comparison and a number inside the schema's min and max -->
+                <template v-else-if="cond.type === 'attribute_number'">
+                  <div class="field">
+                    <label :for="cid(gi, ci, 'attribute')">Field</label>
+                    <select
+                      :id="cid(gi, ci, 'attribute')"
+                      :value="cond.attribute"
+                      :aria-invalid="bad(gi, ci, 'attribute')"
+                      @change="setAttribute(cond, selected($event))"
+                    >
+                      <option v-for="a in numberAttrs" :key="a.name" :value="a.name">{{ a.label }}</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label :for="cid(gi, ci, 'operator')">Is</label>
+                    <select :id="cid(gi, ci, 'operator')" v-model="cond.operator" :aria-invalid="bad(gi, ci, 'operator')">
+                      <option v-for="o in schema.compare_operators" :key="o.value" :value="o.value">{{ o.label }}</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label :for="cid(gi, ci, 'value')">Value</label>
+                    <input
+                      :id="cid(gi, ci, 'value')"
+                      type="number"
+                      inputmode="numeric"
+                      step="1"
+                      :min="numberAttr(cond)?.min"
+                      :max="numberAttr(cond)?.max"
+                      :value="cond.value ?? ''"
+                      :aria-invalid="bad(gi, ci, 'value')"
+                      :aria-describedby="cid(gi, ci, 'value-hint')"
+                      @input="setNumber(cond, 'value', $event)"
+                    />
+                    <p v-if="numberAttr(cond)" :id="cid(gi, ci, 'value-hint')" class="hint tabular">
+                      {{ numberAttr(cond)?.min }} to {{ numberAttr(cond)?.max }}
+                    </p>
+                  </div>
+                </template>
+
+                <!-- event: an event, a count comparison, a count and a window in days -->
+                <template v-else-if="cond.type === 'event'">
+                  <div class="field">
+                    <label :for="cid(gi, ci, 'event')">Event</label>
+                    <select :id="cid(gi, ci, 'event')" v-model="cond.event" :aria-invalid="bad(gi, ci, 'event')">
+                      <option v-for="e in schema.events" :key="e.name" :value="e.name">{{ e.label }}</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label :for="cid(gi, ci, 'count_operator')">Happened</label>
+                    <select
+                      :id="cid(gi, ci, 'count_operator')"
+                      v-model="cond.count_operator"
+                      :aria-invalid="bad(gi, ci, 'count_operator')"
+                    >
+                      <option v-for="o in schema.compare_operators" :key="o.value" :value="o.value">{{ o.label }}</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label :for="cid(gi, ci, 'count')">Times</label>
+                    <input
+                      :id="cid(gi, ci, 'count')"
+                      type="number"
+                      inputmode="numeric"
+                      step="1"
+                      :min="lim.min_count"
+                      :max="lim.max_count"
+                      :value="cond.count ?? ''"
+                      :aria-invalid="bad(gi, ci, 'count')"
+                      :aria-describedby="cid(gi, ci, 'count-hint')"
+                      @input="setNumber(cond, 'count', $event)"
+                    />
+                    <p :id="cid(gi, ci, 'count-hint')" class="hint tabular">{{ lim.min_count }} to {{ lim.max_count }}</p>
+                  </div>
+                  <div class="field">
+                    <label :for="cid(gi, ci, 'days')">In the last (days)</label>
+                    <input
+                      :id="cid(gi, ci, 'days')"
+                      type="number"
+                      inputmode="numeric"
+                      step="1"
+                      :min="lim.min_days"
+                      :max="lim.max_days"
+                      :value="cond.in_the_last_days ?? ''"
+                      :aria-invalid="bad(gi, ci, 'in_the_last_days')"
+                      :aria-describedby="cid(gi, ci, 'days-hint')"
+                      @input="setNumber(cond, 'in_the_last_days', $event)"
+                    />
+                    <p :id="cid(gi, ci, 'days-hint')" class="hint tabular">{{ lim.min_days }} to {{ lim.max_days }}</p>
+                  </div>
+                </template>
+              </div>
+              <BuilderErrors :errors="condErrors(gi, ci)" />
+            </li>
+          </ol>
+
+          <div class="row group-foot">
+            <button
+              type="button"
+              class="btn"
+              :data-testid="TESTIDS.builderAddCondition"
+              :disabled="!canAddCondition(gi)"
+              :aria-label="`Add a condition to group ${gi + 1}`"
+              @click="addCondition(gi)"
+            >
+              Add condition
+            </button>
+            <span class="hint tabular">{{ group.conditions.length }} of up to {{ lim.max_conditions_per_group }}</span>
+          </div>
+        </li>
+      </ol>
+
+      <div class="row">
+        <button type="button" class="btn" :data-testid="TESTIDS.builderAddGroup" :disabled="!canAddGroup" @click="addGroup">
+          Add group
+        </button>
+        <span class="hint tabular">{{ draft.groups.length }} of up to {{ lim.max_groups }} groups</span>
+      </div>
+
+      <BuilderErrors :errors="placed.general" />
+    </fieldset>
+
+    <div class="actions row">
+      <p
+        v-if="attempted && localErrors.length > 0"
+        ref="summary"
+        class="summary"
+        role="alert"
+        tabindex="-1"
+      >
+        {{ localErrors.length === 1 ? '1 problem' : `${localErrors.length} problems` }} to fix before saving.
+      </p>
+      <button
+        type="button"
+        class="btn btn-primary"
+        :data-testid="TESTIDS.builderSave"
+        :disabled="locked"
+        @click="onSave"
+      >
+        {{ saving ? 'Saving…' : 'Save segment' }}
+      </button>
+      <button type="button" class="btn" data-action="cancel" @click="emit('cancel')">Cancel</button>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.builder {
+  display: grid;
+  gap: var(--space-4);
+}
+.locked {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  display: grid;
+  gap: var(--space-4);
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.field {
+  display: grid;
+  gap: var(--space-1);
+  align-content: start;
+}
+.field label,
+.values legend {
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+.field.inline {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.name-field {
+  max-width: 36rem;
+}
+.operator-field {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.operator-field :deep(.errors) {
+  flex-basis: 100%;
+}
+input[type='text'],
+input[type='number'],
+select {
+  font: inherit;
+  box-sizing: border-box;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: inherit;
+  max-width: 100%;
+}
+input[type='number'] {
+  width: 8rem;
+}
+input:focus-visible,
+select:focus-visible,
+.value-option:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+[aria-invalid='true'] {
+  border-color: var(--danger);
+}
+.hint {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--ink-soft);
+}
+.hint.over {
+  color: var(--danger);
+  font-weight: 600;
+}
+.groups,
+.conditions {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-3);
+}
+.group {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: var(--space-4);
+  display: grid;
+  gap: var(--space-3);
+}
+.group-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+.group-head h3 {
+  margin-right: auto;
+}
+.joiner {
+  margin: 0;
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--ink-soft);
+}
+.condition {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border-radius: 8px;
+  background: var(--accent-soft);
+}
+.condition-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+.condition-title {
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+.condition-head .btn {
+  margin-left: auto;
+}
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-3);
+}
+.values {
+  flex: 1 1 100%;
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
+}
+.values legend {
+  padding: 0 var(--space-1);
+}
+.value-option {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-weight: 400;
+  border-radius: 4px;
+}
+.value-option.invalid {
+  color: var(--danger);
+}
+.btn-quiet {
+  padding: var(--space-1) var(--space-3);
+  font-weight: 500;
+}
+.btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.group-foot {
+  gap: var(--space-3);
+}
+.actions {
+  justify-content: flex-end;
+}
+.summary {
+  margin: 0 auto 0 0;
+  color: var(--danger);
+  font-weight: 600;
+}
+.summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+</style>
+<script setup lang="ts">
+// A list of field errors at one place in the builder. `source` says whether
+// the builder's own mirror or the server (a 422) found it.
+import { TESTIDS } from '../../testids.ts'
+import type { BuilderError } from './draft.ts'
+
+defineProps<{ errors: BuilderError[]; id?: string }>()
+</script>
+
+<template>
+  <ul v-if="errors.length > 0" :id="id" class="errors">
+    <li
+      v-for="e in errors"
+      :key="`${e.path}|${e.code}`"
+      :data-testid="TESTIDS.builderError"
+      :data-path="e.path"
+      :data-code="e.code"
+      :data-source="e.source"
+    >
+      {{ e.message }}
+    </li>
+  </ul>
+</template>
+
+<style scoped>
+.errors {
+  margin: 0;
+  padding: var(--space-2) var(--space-3) var(--space-2) var(--space-5);
+  border-radius: 8px;
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 0.85rem;
+  display: grid;
+  gap: var(--space-1);
+}
+</style>
+// The builder's mirror of the backend's rule validation
+// (backend/internal/segment/validate.go). It gives instant feedback only: the
+// server validates every save and stays the source of truth. Paths and codes
+// are the backend's, so an error shows at the same condition whichever side
+// found it. Everything is read from the schema (GET /api/segment-schema)
+// except the two note limits, which the schema does not carry.
+
+import type { FieldError, SegmentSchema } from '../../api/types.ts'
+
+/** assumptions / unsupported limits; not in the schema, from segment/refdata.go. */
+export const MAX_NOTES = 10
+export const MAX_NOTE_LENGTH = 300
+
+/** A rule as the draft holds it: a half-edited condition may lack fields. */
+export interface LooseCondition {
+  type?: string
+  attribute?: string
+  operator?: string
+  values?: string[] | null
+  value?: number | null
+  event?: string
+  count_operator?: string
+  count?: number | null
+  in_the_last_days?: number | null
+}
+export interface LooseGroup {
+  operator?: string
+  conditions: LooseCondition[]
+}
+export interface LooseRule {
+  segment_name?: string
+  groups_operator?: string
+  groups: LooseGroup[]
+  assumptions?: string[]
+  unsupported?: string[]
+}
+
+const runes = (s: string) => [...s].length
+const present = (v: unknown) => v !== undefined && v !== null && v !== ''
+
+// Lowercases and strips the Turkish letters' marks, as the backend's fold does,
+// so "Istanbul" can suggest "İstanbul".
+const TURKISH: Record<string, string> = {
+  İ: 'i', I: 'i', ı: 'i', Ş: 's', ş: 's', Ğ: 'g', ğ: 'g', Ü: 'u', ü: 'u', Ö: 'o', ö: 'o', Ç: 'c', ç: 'c',
+}
+export function fold(s: string): string {
+  return s
+    .trim()
+    .replace(/[İIıŞşĞğÜüÖöÇç]/g, (ch) => TURKISH[ch] ?? ch)
+    .toLowerCase()
+    .replaceAll('i̇', 'i')
+}
+
+/** The set of integers x with "x op v", inclusive; lo > hi is empty. */
+interface Span {
+  lo: number
+  hi: number
+}
+const intersect = (a: Span, b: Span): Span => ({ lo: Math.max(a.lo, b.lo), hi: Math.min(a.hi, b.hi) })
+const isEmpty = (s: Span) => s.lo > s.hi
+function compareRange(op: string, v: number): Span {
+  switch (op) {
+    case 'eq':
+      return { lo: v, hi: v }
+    case 'gt':
+      return { lo: v + 1, hi: Infinity }
+    case 'gte':
+      return { lo: v, hi: Infinity }
+    case 'lt':
+      return { lo: -Infinity, hi: v - 1 }
+    case 'lte':
+      return { lo: -Infinity, hi: v }
+  }
+  return { lo: -Infinity, hi: Infinity } // neq: the whole line
+}
+
+interface Pathed {
+  path: string
+  cond: LooseCondition
+}
+
+export function validateRule(rule: LooseRule, schema: SegmentSchema): FieldError[] {
+  const errs: FieldError[] = []
+  const add = (path: string, code: string, message: string) => errs.push({ path, code, message })
+  const lim = schema.limits
+
+  const attrs = new Map(schema.attributes.map((a) => [a.name, a]))
+  const events = new Set(schema.events.map((e) => e.name))
+  const logicValues = schema.logic.map((o) => o.value)
+  const textOps = schema.text_operators.map((o) => o.value)
+  const compareOps = schema.compare_operators.map((o) => o.value)
+  const compareLabel = (op: string) => schema.compare_operators.find((o) => o.value === op)?.label ?? op
+  const attrNames = (t: string) => schema.attributes.filter((a) => a.type === t).map((a) => a.name).join(', ')
+
+  const logic = (path: string, l: string | undefined) => {
+    if (!present(l)) add(path, 'required', `${path} is required: "and" or "or"`)
+    else if (!logicValues.includes(l as string)) add(path, 'invalid_logic', `${path} must be "and" or "or", not "${l}"`)
+  }
+  const operator = (path: string, op: string | undefined, allowed: string[]): boolean => {
+    const name = path.slice(path.lastIndexOf('.') + 1)
+    if (!present(op)) {
+      add(path, 'required', `${name} is required`)
+      return false
+    }
+    if (!allowed.includes(op as string)) {
+      add(path, 'invalid_operator', `${name} must be one of ${allowed.join(', ')}, not "${op}"`)
+      return false
+    }
+    return true
+  }
+  const unexpected = (p: string, cond: LooseCondition, fields: (keyof LooseCondition)[]) => {
+    for (const f of fields) {
+      if (present(cond[f]) || (f === 'values' && cond.values != null)) {
+        add(`${p}.${f}`, 'unexpected_field', `${f} does not belong to a ${cond.type} condition`)
+      }
+    }
+  }
+  // A number field: required, an integer (the server's decoder says wrong_type
+  // otherwise), then the caller's range checks.
+  const integer = (path: string, v: number | null | undefined, name: string): boolean => {
+    if (v === undefined || v === null) {
+      add(path, 'required', `${name} is required`)
+      return false
+    }
+    if (typeof v !== 'number' || !Number.isInteger(v)) {
+      add(path, 'wrong_type', `${name} must be a whole number`)
+      return false
+    }
+    return true
+  }
+
+  const condition = (p: string, cond: LooseCondition) => {
+    switch (cond.type) {
+      case 'attribute_text': {
+        unexpected(p, cond, ['value', 'event', 'count_operator', 'count', 'in_the_last_days'])
+        const a = attrs.get(cond.attribute ?? '')
+        if (!present(cond.attribute)) add(`${p}.attribute`, 'required', 'attribute is required')
+        else if (!a || a.type !== 'attribute_text') {
+          add(`${p}.attribute`, 'unknown_attribute', `"${cond.attribute}" is not a text attribute; use one of ${attrNames('attribute_text')}`)
+        }
+        operator(`${p}.operator`, cond.operator, textOps)
+        const values = cond.values ?? []
+        if (values.length === 0) add(`${p}.values`, 'empty_values', 'values must list at least one value')
+        else if (values.length > lim.max_values) {
+          add(`${p}.values`, 'too_many_values', `values lists ${values.length} values; the limit is ${lim.max_values}`)
+        }
+        // Like the backend, the enumeration is checked whenever the attribute exists.
+        const allowed = a && a.type === 'attribute_text' ? a.values ?? [] : null
+        const seen = new Set<string>()
+        values.forEach((v, vi) => {
+          const vp = `${p}.values[${vi}]`
+          if (allowed && a && !allowed.some((o) => o.value === v)) {
+            const noun = a.label.toLowerCase()
+            const hint = allowed.find((o) => fold(o.value) === fold(v))
+            add(vp, 'unknown_value', hint ? `"${v}" is not a known ${noun}; did you mean "${hint.value}"?` : `"${v}" is not a known ${noun}`)
+          }
+          if (seen.has(v)) add(vp, 'duplicate_value', `"${v}" is listed more than once`)
+          seen.add(v)
+        })
+        return
+      }
+      case 'attribute_number': {
+        unexpected(p, cond, ['values', 'event', 'count_operator', 'count', 'in_the_last_days'])
+        let a = attrs.get(cond.attribute ?? '')
+        if (!present(cond.attribute)) add(`${p}.attribute`, 'required', 'attribute is required')
+        else if (!a || a.type !== 'attribute_number') {
+          add(`${p}.attribute`, 'unknown_attribute', `"${cond.attribute}" is not a number attribute; use one of ${attrNames('attribute_number')}`)
+          a = undefined
+        }
+        const opOK = operator(`${p}.operator`, cond.operator, compareOps)
+        if (integer(`${p}.value`, cond.value, 'value')) {
+          const v = cond.value as number
+          if (a && a.min !== undefined && a.max !== undefined) {
+            if (v < a.min || v > a.max) {
+              add(`${p}.value`, 'out_of_range', `${a.name} must be between ${a.min} and ${a.max}, got ${v}`)
+            } else if (opOK && isEmpty(intersect(compareRange(cond.operator as string, v), { lo: a.min, hi: a.max }))) {
+              add(`${p}.value`, 'out_of_range', `${a.name} ${compareLabel(cond.operator as string)} ${v} can never match: ${a.name} is between ${a.min} and ${a.max}`)
+            }
+          }
+        }
+        return
+      }
+      case 'event': {
+        unexpected(p, cond, ['attribute', 'operator', 'values', 'value'])
+        if (!present(cond.event)) add(`${p}.event`, 'required', 'event is required')
+        else if (!events.has(cond.event as string)) {
+          add(`${p}.event`, 'unknown_event', `"${cond.event}" is not a known event; use one of ${[...events].join(', ')}`)
+        }
+        const opOK = operator(`${p}.count_operator`, cond.count_operator, compareOps)
+        if (integer(`${p}.count`, cond.count, 'count')) {
+          const n = cond.count as number
+          if (n < lim.min_count || n > lim.max_count) {
+            add(`${p}.count`, 'out_of_range', `count must be between ${lim.min_count} and ${lim.max_count}, got ${n}`)
+          } else if (opOK && isEmpty(intersect(compareRange(cond.count_operator as string, n), { lo: lim.min_count, hi: Infinity }))) {
+            add(`${p}.count`, 'out_of_range', `${compareLabel(cond.count_operator as string)} ${n} times can never match: a count is never negative`)
+          }
+        }
+        if (integer(`${p}.in_the_last_days`, cond.in_the_last_days, 'in_the_last_days')) {
+          const d = cond.in_the_last_days as number
+          if (d < lim.min_days || d > lim.max_days) {
+            add(`${p}.in_the_last_days`, 'out_of_range', `in_the_last_days must be between ${lim.min_days} and ${lim.max_days}, got ${d}`)
+          }
+        }
+        return
+      }
+    }
+    if (!present(cond.type)) add(`${p}.type`, 'required', 'type is required: attribute_text, attribute_number or event')
+    else add(`${p}.type`, 'unknown_condition_type', `type must be attribute_text, attribute_number or event, not "${cond.type}"`)
+  }
+
+  // ---- the rule ----
+  const name = rule.segment_name ?? ''
+  if (name.trim() === '') add('segment_name', 'required', 'segment_name is required')
+  else if (runes(name) > lim.max_segment_name_length) {
+    add('segment_name', 'too_long', `segment_name is ${runes(name)} characters; the limit is ${lim.max_segment_name_length}`)
+  }
+  logic('groups_operator', rule.groups_operator)
+  const groups = rule.groups ?? []
+  if (groups.length < 1 || groups.length > lim.max_groups) {
+    add('groups', 'group_count', `a rule needs 1 to ${lim.max_groups} groups; it has ${groups.length}`)
+  }
+  groups.forEach((g, gi) => {
+    const gp = `groups[${gi}]`
+    logic(`${gp}.operator`, g.operator)
+    const conds = g.conditions ?? []
+    if (conds.length < 1 || conds.length > lim.max_conditions_per_group) {
+      add(`${gp}.conditions`, 'condition_count', `a group needs 1 to ${lim.max_conditions_per_group} conditions; it has ${conds.length}`)
+    }
+    conds.forEach((c, ci) => condition(`${gp}.conditions[${ci}]`, c))
+  })
+
+  // Contradictions only on a rule whose conditions are individually valid.
+  if (errs.length === 0) contradictions(rule, schema, add, compareLabel)
+
+  notes('assumptions', rule.assumptions ?? [], add)
+  notes('unsupported', rule.unsupported ?? [], add)
+  return errs
+}
+
+function notes(field: string, list: string[], add: (p: string, c: string, m: string) => void) {
+  if (list.length > MAX_NOTES) add(field, 'too_many_notes', `${field} has ${list.length} entries; the limit is ${MAX_NOTES}`)
+  list.forEach((n, i) => {
+    const p = `${field}[${i}]`
+    if (n.trim() === '') add(p, 'required', `${p} is empty; remove it or say what it means`)
+    else if (runes(n) > MAX_NOTE_LENGTH) add(p, 'too_long', `${p} is ${runes(n)} characters; the limit is ${MAX_NOTE_LENGTH}`)
+  })
+}
+
+// Conditions that can never hold together, over each set that must all be
+// true: with groups_operator "and", every condition of an "and" group and the
+// single condition of any one-condition group, across groups; with "or", each
+// such group on its own (validate.go `contradictions`).
+function contradictions(
+  rule: LooseRule,
+  schema: SegmentSchema,
+  add: (p: string, c: string, m: string) => void,
+  compareLabel: (op: string) => string,
+) {
+  const sets: Pathed[][] = []
+  const shared: Pathed[] = []
+  rule.groups.forEach((g, gi) => {
+    if (g.operator !== 'and' && g.conditions.length !== 1) return
+    const set = g.conditions.map((cond, ci) => ({ path: `groups[${gi}].conditions[${ci}]`, cond }))
+    if (rule.groups_operator === 'and') shared.push(...set)
+    else sets.push(set)
+  })
+  if (shared.length > 0) sets.push(shared)
+
+  const attrs = new Map(schema.attributes.map((a) => [a.name, a]))
+  for (const set of sets) {
+    // text: a value both required and excluded, or two "is" lists with nothing in common
+    const required = new Map<string, Set<string>>()
+    for (const { path, cond } of set) {
+      if (cond.type !== 'attribute_text' || cond.operator !== 'is') continue
+      const attr = cond.attribute as string
+      const vals = new Set(cond.values ?? [])
+      const prev = required.get(attr)
+      if (!prev) {
+        required.set(attr, vals)
+        continue
+      }
+      const both = new Set([...vals].filter((v) => prev.has(v)))
+      if (both.size === 0) {
+        add(path, 'contradiction', `${attr} cannot be one of ${[...prev].join(', ')} and also one of ${[...vals].join(', ')}: the lists have nothing in common, so nobody matches`)
+      }
+      required.set(attr, both)
+    }
+    for (const { path, cond } of set) {
+      if (cond.type !== 'attribute_text' || cond.operator !== 'is_not') continue
+      for (const v of cond.values ?? []) {
+        if (required.get(cond.attribute as string)?.has(v)) {
+          add(path, 'contradiction', `${cond.attribute} is both required and excluded to be "${v}", so nobody matches`)
+        }
+      }
+    }
+    // numbers and event counts: comparisons with no value in common
+    const ranges = new Map<string, Span>()
+    for (const { path, cond } of set) {
+      let key: string
+      let op: string
+      let v: number
+      let domain: Span
+      let what: string
+      if (cond.type === 'attribute_number') {
+        const a = attrs.get(cond.attribute as string)
+        key = `n:${cond.attribute}`
+        op = cond.operator as string
+        v = cond.value as number
+        domain = { lo: a?.min ?? -Infinity, hi: a?.max ?? Infinity }
+        what = cond.attribute as string
+      } else if (cond.type === 'event') {
+        key = `e:${cond.event}:${cond.in_the_last_days}`
+        op = cond.count_operator as string
+        v = cond.count as number
+        domain = { lo: schema.limits.min_count, hi: Infinity }
+        what = `the ${cond.event} count in the last ${cond.in_the_last_days} days`
+      } else continue
+      if (op === 'neq') continue // excludes one value; never empties a range alone
+      const prev = ranges.get(key) ?? domain
+      const next = intersect(prev, compareRange(op, v))
+      if (isEmpty(next) && !isEmpty(prev)) {
+        add(path, 'contradiction', `${what} cannot be ${compareLabel(op)} ${v} together with the other conditions on it in this group, so nobody matches`)
+      }
+      ranges.set(key, next)
+    }
+  }
+}
+// The group builder's component interface (implementation plan §7).
+//
+// Contract file (Wave 4): frozen from the start of Wave 4. W4-web-builder
+// implements SegmentBuilder.vue against it; W4-web-flow embeds the builder
+// only through it. Change it only with the user's approval.
+//
+// Who does what:
+// - The builder edits a local draft of `rule`, mirrors the backend's
+//   validation for instant feedback, and emits `save` with the whole rule
+//   only when its own checks pass. It owns the save button
+//   (TESTIDS.builderSave) and shows `errors` (TESTIDS.builderError).
+// - The flow owns the request: it sends `PUT /api/campaigns/{id}/segment`
+//   on `save`, sets `saving` while it is in flight, and passes the 422 field
+//   errors back as `errors`. The backend stays the source of truth.
+// - When `rule` changes (a saved or regenerated segment), the builder
+//   discards its draft and starts again from the new rule.
+// - `segment_name` is editable. `assumptions` and `unsupported` are the
+//   model's notes: the builder carries them through unchanged.
+
+import type { FieldError, Rule, SegmentSchema } from '../../api/types.ts'
+
+export interface SegmentBuilderProps {
+  /** What the builder may offer: GET /api/segment-schema. */
+  schema: SegmentSchema
+  /** The current segment rule, the starting point of the draft. */
+  rule: Rule
+  /** Field errors from the last save (422), with paths such as
+   * "groups[0].conditions[1].values[2]"; empty or absent when none. */
+  errors?: FieldError[]
+  /** A save is in flight: the save button is disabled. */
+  saving?: boolean
+  /** The campaign can no longer be edited: everything is read-only. */
+  disabled?: boolean
+}
+
+export interface SegmentBuilderEmits {
+  /** The marketer saved a draft that passed the builder's own checks. */
+  save: [rule: Rule]
+  /** The marketer closed the builder without saving. */
+  cancel: []
+  /** The draft differs from `rule` (true) or matches it again (false). */
+  dirty: [dirty: boolean]
+}
+136-}
+137-
+138:export interface SegmentSchema {
+139-  limits: SchemaLimits
+140-  logic: Option[]
+141-  condition_types: Option[]
+142-  attributes: AttributeDef[]
+143-  events: EventDef[]
+144-  text_operators: Option[]
+145-  compare_operators: Option[]
+146-}
+147-
+148-// ---- Content (backend/internal/content/types.go) --------------------------
+149-
+150-export interface Content {
+151-  sms: string
+152-  email_subject: string
+153-  email_body: string
+154-}
+155-
+156-export type Encoding = 'gsm7' | 'ucs2'
+157-
+158-export interface FieldMeasure {
+159-  field: ContentField
+160-  length: number
+161-  worst_case: number
+162-  limit: number
+163-}
+164-
+165-export interface SMSInfo {
+166-  encoding: Encoding
+167-  units: number
+168-  parts: number
