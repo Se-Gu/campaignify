@@ -72,6 +72,8 @@ ATTACH_REDACT = {
     "prompt_snapshot", "skill_listing", "mcp_instructions_delta",
     "deferred_tools_delta", "agent_listing_delta", "environment",
     "credential_org",
+    # Text injected by a user-level hook (not defined in this repo).
+    "hook_additional_context",
 }
 # Kept only for files and skills inside the repo (or bundled with Claude Code).
 ATTACH_SPECIAL = {"instructions", "session_context", "compact_file_reference", "invoked_skills",
