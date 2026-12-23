@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 
@@ -62,7 +63,7 @@ func run(cfg platform.Config, log *slog.Logger) error {
 		return err
 	}
 
-	_, metrics := platform.NewRegistry()
+	reg, metrics := platform.NewRegistry()
 	rcfg, err := delivery.NewClientConfig(cfg.Delivery, delivery.Deps{
 		Pool:        pool,
 		HTTP:        &http.Client{Timeout: cfg.Delivery.ProviderTimeout},
@@ -89,6 +90,7 @@ func run(cfg platform.Config, log *slog.Logger) error {
 		platform.Check{Name: "postgres", Fn: pool.Ping},
 		platform.Check{Name: "valkey", Fn: limiter.Ready},
 	)
+	mux.Handle("GET /metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{}))
 	srv := &http.Server{Addr: cfg.HTTPAddr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 
 	log.Info("starting", slog.Any("config", cfg))

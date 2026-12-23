@@ -65,6 +65,7 @@ func run(cfg platform.Config, log *slog.Logger) error {
 	// One content engine: model output and human edits pass the same
 	// validator.
 	contents := content.NewEngine(cfg.Content.URLAllowlist)
+	reg, metrics := platform.NewRegistry()
 	gen := generation.New(generation.Config{
 		LLM:      client,
 		Segments: segments,
@@ -73,6 +74,7 @@ func run(cfg platform.Config, log *slog.Logger) error {
 		Clock:    clock,
 		Log:      log,
 		Timeout:  cfg.LLM.Timeout,
+		Metrics:  metrics,
 	})
 
 	// Insert-only River client: approval inserts the send jobs in its own
@@ -98,8 +100,17 @@ func run(cfg platform.Config, log *slog.Logger) error {
 		return err
 	}
 
+	// The api owns queue_depth: one sampler for the deployment, not one per
+	// worker.
+	go progress.RunQueueDepth(ctx, pool, metrics, 5*time.Second, log)
+
+	// Valkey is checked for readiness only: the api itself never paces sends.
+	rdb := platform.NewValkey(cfg.ValkeyAddr)
+	defer rdb.Close()
+
 	mux := http.NewServeMux()
-	platform.MountHealth(mux, platform.Check{Name: "postgres", Fn: pool.Ping})
+	platform.MountHealth(mux, httpapi.ReadinessChecks(pool, rdb)...)
+	mux.Handle("GET /metrics", httpapi.MetricsHandler(reg))
 	mux.Handle("/api/", httpapi.New(svc, log, httpapi.Options{}))
 
 	// No WriteTimeout: SSE responses stay open for as long as the stream runs.
