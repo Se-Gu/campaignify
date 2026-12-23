@@ -29,8 +29,15 @@ export function reduceProgress(state: ProgressState, ev: ProgressEvent): Progres
 export interface ChannelSummary {
   channel: Channel
   total: number
-  /** queued or sending right now */
+  /** queued or sending: not yet final (queued + inProgress) */
   pending: number
+  /** waiting in the queue, not yet picked up by a worker */
+  queued: number
+  /**
+   * `sending` in the API: picked up by a worker. That includes a message
+   * waiting for a rate-limit token, so it is not "on the wire right now".
+   */
+  inProgress: number
   sent: number
   retrying: number
   failed: number
@@ -49,6 +56,8 @@ export function summarize(cp: ChannelProgress): ChannelSummary {
     channel: cp.channel,
     total: cp.total,
     pending: cp.queued + cp.sending,
+    queued: cp.queued,
+    inProgress: cp.sending,
     sent: cp.sent,
     retrying: cp.retrying,
     failed: cp.failed,
@@ -79,4 +88,49 @@ export function channelSummaries(snapshot: ProgressResponse | null): ChannelSumm
       },
     )
   })
+}
+
+export type BarSegmentKey = 'sent' | 'skipped' | 'failed' | 'retrying'
+
+export interface BarSegment {
+  key: BarSegmentKey
+  count: number
+  /** share of the bar, 0..100 */
+  percent: number
+}
+
+/**
+ * The coloured parts of a channel's progress bar. Whatever is left of the bar
+ * (queued and in progress) stays as the empty track, so the segments plus the
+ * track always add up to the channel total. The denominator never drops below
+ * the sum of the counts, so a surprising snapshot cannot overflow the bar.
+ */
+export function barSegments(s: ChannelSummary): BarSegment[] {
+  const counts: [BarSegmentKey, number][] = [
+    ['sent', s.sent],
+    ['skipped', s.skipped],
+    ['failed', s.failed],
+    ['retrying', s.retrying],
+  ]
+  const denom = Math.max(s.total, counts.reduce((n, [, c]) => n + c, 0))
+  return counts.map(([key, count]) => ({
+    key,
+    count,
+    percent: denom === 0 ? 0 : (count / denom) * 100,
+  }))
+}
+
+const REASONS: Record<string, string> = {
+  consent_revoked: 'Consent was withdrawn before sending',
+  address_invalid: 'The recipient address was not valid',
+}
+
+/** Readable text for an error reason; unknown reasons are shown as the server wrote them. */
+export function describeReason(error: string): string {
+  return REASONS[error] ?? error
+}
+
+/** The API's `dropped` is called "skipped" in the UI. */
+export function statusLabel(status: 'retrying' | 'failed' | 'dropped'): string {
+  return status === 'dropped' ? 'skipped' : status
 }

@@ -5,9 +5,12 @@ import { describe, expect, it } from 'vitest'
 import { SseParser } from '../api/sse.ts'
 import { SSE_EVENTS, type ChannelProgress, type ProgressResponse } from '../api/types.ts'
 import {
+  barSegments,
   channelSummaries,
+  describeReason,
   initialProgressState,
   reduceProgress,
+  statusLabel,
   summarize,
   type ProgressEvent,
 } from './progress.ts'
@@ -118,5 +121,72 @@ describe('summaries', () => {
       sent_last_5s: 0,
     }
     expect(summarize(cp).fraction).toBe(1)
+  })
+})
+
+describe('in-flight counts and the bar', () => {
+  it('splits pending into queued and in progress at every point of the stream', () => {
+    for (const ev of fixtureEvents()) {
+      if (ev.type !== 'progress') continue
+      for (const cp of ev.data.channels) {
+        const sum = summarize(cp)
+        expect(sum.queued).toBe(cp.queued)
+        expect(sum.inProgress).toBe(cp.sending)
+        expect(sum.pending).toBe(sum.queued + sum.inProgress)
+      }
+    }
+  })
+
+  it('makes the bar and its empty track add up to the channel total', () => {
+    for (const ev of fixtureEvents()) {
+      if (ev.type !== 'progress') continue
+      for (const sum of channelSummaries(ev.data)) {
+        const segs = barSegments(sum)
+        const filled = segs.reduce((n, seg) => n + seg.count, 0)
+        expect(filled + sum.queued + sum.inProgress).toBe(sum.total)
+        const percent = segs.reduce((n, seg) => n + seg.percent, 0)
+        expect(percent).toBeLessThanOrEqual(100 + 1e-9)
+        expect(percent).toBeCloseTo(((sum.total - sum.queued - sum.inProgress) / sum.total) * 100)
+      }
+    }
+  })
+
+  it('fills the bar completely at the end and never overflows on odd input', () => {
+    const final = run(fixtureEvents()).snapshot
+    for (const sum of channelSummaries(final)) {
+      expect(barSegments(sum).reduce((n, seg) => n + seg.percent, 0)).toBeCloseTo(100)
+    }
+    const odd = summarize({
+      channel: 'sms',
+      total: 2,
+      queued: 0,
+      sending: 0,
+      retrying: 0,
+      sent: 3,
+      failed: 0,
+      dropped: 0,
+      sent_last_5s: 0,
+    })
+    expect(barSegments(odd).reduce((n, seg) => n + seg.percent, 0)).toBeLessThanOrEqual(100)
+  })
+
+  it('has no segments to draw for an empty channel', () => {
+    for (const sum of channelSummaries(null)) {
+      for (const seg of barSegments(sum)) expect(seg.percent).toBe(0)
+    }
+  })
+})
+
+describe('error wording', () => {
+  it('explains the known drop reasons and passes others through', () => {
+    expect(describeReason('consent_revoked')).toMatch(/consent/i)
+    expect(describeReason('address_invalid')).toMatch(/address/i)
+    expect(describeReason('provider returned 503')).toBe('provider returned 503')
+  })
+
+  it('calls a dropped message skipped', () => {
+    expect(statusLabel('dropped')).toBe('skipped')
+    expect(statusLabel('failed')).toBe('failed')
+    expect(statusLabel('retrying')).toBe('retrying')
   })
 })
