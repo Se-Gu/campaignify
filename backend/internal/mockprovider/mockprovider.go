@@ -177,7 +177,7 @@ func decodeSend(r *http.Request, ch channel.Channel) (providerapi.Delivery, erro
 		if err := dec.Decode(&req); err != nil {
 			return d, fmt.Errorf("body: %w", err)
 		}
-		d.To, d.Body = req.To, req.Body
+		d.CampaignID, d.To, d.Body = req.CampaignID, req.To, req.Body
 	default:
 		var req providerapi.EmailRequest
 		if err := dec.Decode(&req); err != nil {
@@ -186,7 +186,10 @@ func decodeSend(r *http.Request, ch channel.Channel) (providerapi.Delivery, erro
 		if strings.TrimSpace(req.Subject) == "" {
 			return d, errors.New("subject is required")
 		}
-		d.To, d.Subject, d.Body = req.To, req.Subject, req.Body
+		d.CampaignID, d.To, d.Subject, d.Body = req.CampaignID, req.To, req.Subject, req.Body
+	}
+	if strings.TrimSpace(d.CampaignID) == "" {
+		return d, errors.New("campaign_id is required")
 	}
 	if strings.TrimSpace(d.To) == "" {
 		return d, errors.New("to is required")
@@ -199,12 +202,14 @@ func decodeSend(r *http.Request, ch channel.Channel) (providerapi.Delivery, erro
 
 // fingerprint identifies a request for idempotency: channel and payload.
 func fingerprint(d providerapi.Delivery) string {
-	return hash(d.Channel, d.To, d.Subject, d.Body)
+	return hash(d.Channel, d.CampaignID, d.To, d.Subject, d.Body)
 }
 
-// payloadKey identifies "the same message to the same person" for the
-// duplicate-delivery oracle; the channel is implied by the per-channel map.
-func payloadKey(d providerapi.Delivery) string { return hash(d.To, d.Subject, d.Body) }
+// payloadKey identifies one message for the duplicate-delivery oracle: the
+// campaign and the recipient (the channel is implied by the per-channel map).
+// The copy is left out on purpose: a re-rendered body under a new key is
+// still the same message reaching the same person twice.
+func payloadKey(d providerapi.Delivery) string { return hash(d.CampaignID, d.To) }
 
 func hash(parts ...string) string {
 	h := sha256.New()

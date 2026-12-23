@@ -593,9 +593,10 @@ behaving:
 
 ## 8. Mock provider
 
-- **Endpoints:** `POST /v1/sms {to, body}` and
-  `POST /v1/email {to, subject, body}`. The `Idempotency-Key` header is
-  required.
+- **Endpoints:** `POST /v1/sms {campaign_id, to, body}` and
+  `POST /v1/email {campaign_id, to, subject, body}`. The `Idempotency-Key`
+  header is required. `campaign_id` exists only so the oracle can tell one
+  message from another (D17).
 - **Faults** are seeded and configurable by env and at runtime via
   `POST /admin/config`:
   - latency distribution with occasional spikes;
@@ -616,7 +617,9 @@ behaving:
   - accepted;
   - unique deliveries;
   - replays;
-  - duplicate deliveries (should always be 0);
+  - duplicate deliveries: one message (campaign, channel, recipient)
+    accepted under two different keys. It should always be 0; two campaigns
+    sending identical copy to one person are not duplicates (D17);
   - max observed one-second rate;
   - rate violations.
 

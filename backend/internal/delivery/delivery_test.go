@@ -254,6 +254,11 @@ func TestQueuedMessageEndsSentWithOneDelivery(t *testing.T) {
 	for _, d := range providerDeliveries(t, f.provider) {
 		byKey[d.IdempotencyKey] = d
 	}
+	for key, d := range byKey {
+		if d.CampaignID != campaign.String() {
+			t.Errorf("delivery %s campaign_id = %q, want %s", key, d.CampaignID, campaign)
+		}
+	}
 	if d := byKey[smsID.String()]; d.Channel != "sms" || d.To != "+905550000001" || d.Body != "Hi Ada" {
 		t.Errorf("sms delivery = %+v", d)
 	}

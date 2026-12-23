@@ -73,9 +73,15 @@ func errorCode(t *testing.T, body []byte) string {
 
 // A repeated key with the same payload replays the original response and is
 // not a second delivery: this is what makes a lost response safe to retry.
+// Two campaign IDs for requests; the provider treats them as opaque strings.
+const (
+	campA = "7c9e6679-7425-40de-944b-e07fc1f90ae7"
+	campB = "1b4e28ba-2fa1-41d2-883f-0016d3cca427"
+)
+
 func TestReplayedKeyReturnsOriginalResponseWithoutNewDelivery(t *testing.T) {
 	srv := newServer(t)
-	req := providerapi.SMSRequest{To: "+905550000001", Body: "Hi Ada"}
+	req := providerapi.SMSRequest{CampaignID: campA, To: "+905550000001", Body: "Hi Ada"}
 
 	first, firstBody := post(t, srv, providerapi.PathSMS, "key-1", req)
 	if first.StatusCode != http.StatusAccepted {
@@ -123,7 +129,7 @@ func TestReplayedKeyReturnsOriginalResponseWithoutNewDelivery(t *testing.T) {
 
 func TestSendWithoutIdempotencyKeyIsRejected(t *testing.T) {
 	srv := newServer(t)
-	resp, body := post(t, srv, providerapi.PathEmail, "", providerapi.EmailRequest{To: "a@example.test", Subject: "s", Body: "b"})
+	resp, body := post(t, srv, providerapi.PathEmail, "", providerapi.EmailRequest{CampaignID: campA, To: "a@example.test", Subject: "s", Body: "b"})
 	if resp.StatusCode != http.StatusBadRequest || errorCode(t, body) != "missing_idempotency_key" {
 		t.Fatalf("status %d body %s, want 400 missing_idempotency_key", resp.StatusCode, body)
 	}
@@ -136,10 +142,10 @@ func TestSendWithoutIdempotencyKeyIsRejected(t *testing.T) {
 
 func TestReusedKeyWithDifferentPayloadIsRejected(t *testing.T) {
 	srv := newServer(t)
-	if resp, body := post(t, srv, providerapi.PathSMS, "key-1", providerapi.SMSRequest{To: "+905550000001", Body: "one"}); resp.StatusCode != http.StatusAccepted {
+	if resp, body := post(t, srv, providerapi.PathSMS, "key-1", providerapi.SMSRequest{CampaignID: campA, To: "+905550000001", Body: "one"}); resp.StatusCode != http.StatusAccepted {
 		t.Fatalf("first send: %d %s", resp.StatusCode, body)
 	}
-	resp, body := post(t, srv, providerapi.PathSMS, "key-1", providerapi.SMSRequest{To: "+905550000001", Body: "two"})
+	resp, body := post(t, srv, providerapi.PathSMS, "key-1", providerapi.SMSRequest{CampaignID: campA, To: "+905550000001", Body: "two"})
 	if resp.StatusCode != http.StatusUnprocessableEntity || errorCode(t, body) != "idempotency_key_reused" {
 		t.Fatalf("status %d body %s, want 422 idempotency_key_reused", resp.StatusCode, body)
 	}
@@ -153,10 +159,11 @@ func TestReusedKeyWithDifferentPayloadIsRejected(t *testing.T) {
 func TestInvalidBodyIsRejected(t *testing.T) {
 	srv := newServer(t)
 	for name, body := range map[string]any{
-		"unknown field":   map[string]string{"to": "+905550000001", "body": "x", "extra": "y"},
-		"missing to":      providerapi.SMSRequest{Body: "x"},
-		"missing body":    providerapi.SMSRequest{To: "+905550000001"},
-		"not json object": "just a string",
+		"unknown field":       map[string]string{"campaign_id": campA, "to": "+905550000001", "body": "x", "extra": "y"},
+		"missing to":          providerapi.SMSRequest{CampaignID: campA, Body: "x"},
+		"missing body":        providerapi.SMSRequest{CampaignID: campA, To: "+905550000001"},
+		"missing campaign_id": providerapi.SMSRequest{To: "+905550000001", Body: "x"},
+		"not json object":     "just a string",
 	} {
 		t.Run(name, func(t *testing.T) {
 			resp, out := post(t, srv, providerapi.PathSMS, "k-"+name, body)
@@ -167,20 +174,27 @@ func TestInvalidBodyIsRejected(t *testing.T) {
 	}
 }
 
-// The same recipient and payload under two keys is what the duplicate oracle
-// must catch; reset must clear every counter.
+// The duplicate oracle counts one message (campaign + recipient) accepted
+// under two keys, even with re-rendered copy. Identical copy from another
+// campaign is a different message. Reset must clear every counter.
 func TestDuplicateOracleAndReset(t *testing.T) {
 	srv := newServer(t)
-	req := providerapi.EmailRequest{To: "a@example.test", Subject: "Hi", Body: "<p>Hi</p>"}
-	for _, key := range []string{"k1", "k2"} {
-		if resp, body := post(t, srv, providerapi.PathEmail, key, req); resp.StatusCode != http.StatusAccepted {
-			t.Fatalf("%s: %d %s", key, resp.StatusCode, body)
+	req := providerapi.EmailRequest{CampaignID: campA, To: "a@example.test", Subject: "Hi", Body: "<p>Hi</p>"}
+	otherCampaign := req
+	otherCampaign.CampaignID = campB
+	rerendered := req
+	rerendered.Body = "<p>Hi again</p>"
+	for key, body := range map[string]providerapi.EmailRequest{"k1": req, "k2": req, "k3": otherCampaign, "k4": rerendered} {
+		if resp, out := post(t, srv, providerapi.PathEmail, key, body); resp.StatusCode != http.StatusAccepted {
+			t.Fatalf("%s: %d %s", key, resp.StatusCode, out)
 		}
 	}
 	var stats providerapi.Stats
 	getJSON(t, srv, providerapi.PathAdminStats, &stats)
-	if stats.Email.UniqueDeliveries != 2 || stats.Email.DuplicateDeliveries != 1 {
-		t.Errorf("email stats = %+v, want 2 unique, 1 duplicate", stats.Email)
+	// k1, k2 and k4 are one message (campaign A to a@) under three keys: two
+	// duplicates. k3 is campaign B's own message, not a duplicate.
+	if stats.Email.UniqueDeliveries != 4 || stats.Email.DuplicateDeliveries != 2 {
+		t.Errorf("email stats = %+v, want 4 unique, 2 duplicates", stats.Email)
 	}
 
 	resp, _ := post(t, srv, providerapi.PathAdminReset, "", struct{}{})

@@ -33,15 +33,17 @@ const (
 
 // SMSRequest is the body of POST /v1/sms.
 type SMSRequest struct {
-	To   string `json:"to"`   // E.164
-	Body string `json:"body"` // rendered text
+	CampaignID string `json:"campaign_id"` // lets the mock detect duplicates (see ChannelStats)
+	To         string `json:"to"`          // E.164
+	Body       string `json:"body"`        // rendered text
 }
 
 // EmailRequest is the body of POST /v1/email.
 type EmailRequest struct {
-	To      string `json:"to"`
-	Subject string `json:"subject"`
-	Body    string `json:"body"` // rendered HTML
+	CampaignID string `json:"campaign_id"`
+	To         string `json:"to"`
+	Subject    string `json:"subject"`
+	Body       string `json:"body"` // rendered HTML
 }
 
 // Accepted is the 202 response to a send (also replayed for a repeated key).
@@ -73,8 +75,10 @@ type ChannelStats struct {
 	UniqueDeliveries int64 `json:"unique_deliveries"`
 	// Replays counts responses replayed for a repeated key.
 	Replays int64 `json:"replays"`
-	// DuplicateDeliveries counts the same recipient and payload accepted
-	// under two different keys. It must always be 0.
+	// DuplicateDeliveries counts the same message, meaning the same campaign
+	// and recipient on this channel, accepted under two different keys. It
+	// must always be 0. Two campaigns sending identical copy to one person
+	// are two messages, not a duplicate.
 	DuplicateDeliveries int64 `json:"duplicate_deliveries"`
 	// MaxObservedRate is the highest number of accepted sends in any sliding
 	// one-second window.
@@ -96,6 +100,7 @@ type Delivery struct {
 	ID             string    `json:"id"`
 	Channel        string    `json:"channel"`
 	IdempotencyKey string    `json:"idempotency_key"`
+	CampaignID     string    `json:"campaign_id"`
 	To             string    `json:"to"`
 	Subject        string    `json:"subject,omitempty"`
 	Body           string    `json:"body"`

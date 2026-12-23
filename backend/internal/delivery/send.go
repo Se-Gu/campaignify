@@ -187,13 +187,14 @@ func (w *sendWorker) render(m message) (string, []byte, error) {
 	switch m.Channel {
 	case channel.SMS:
 		path = providerapi.PathSMS
-		req = providerapi.SMSRequest{To: m.Recipient, Body: w.d.Content.Render(m.SMSTemplate, m.Vars)}
+		req = providerapi.SMSRequest{CampaignID: m.CampaignID.String(), To: m.Recipient, Body: w.d.Content.Render(m.SMSTemplate, m.Vars)}
 	case channel.Email:
 		path = providerapi.PathEmail
 		req = providerapi.EmailRequest{
-			To:      m.Recipient,
-			Subject: w.d.Content.Render(m.EmailSubject, m.Vars),
-			Body:    w.d.Content.RenderEmailHTML(m.EmailSubject, m.EmailBody, m.Vars),
+			CampaignID: m.CampaignID.String(),
+			To:         m.Recipient,
+			Subject:    w.d.Content.Render(m.EmailSubject, m.Vars),
+			Body:       w.d.Content.RenderEmailHTML(m.EmailSubject, m.EmailBody, m.Vars),
 		}
 	default:
 		return "", nil, fmt.Errorf("message %s: unknown channel %q", m.ID, m.Channel)

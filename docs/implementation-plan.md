@@ -449,9 +449,10 @@ Every-gate steps, plus:
   until the Anthropic client exists.
 - `W5-delivery`: a send that fails stays `sending` and its campaign never
   completes (the happy path only, by design in Wave 1).
-- `W5-mockprovider`: `duplicate_deliveries` counts the same copy sent to one
-  person by two campaigns; it must count only the same message delivered
-  under two keys. Needs a contract decision first.
+
+Fixed at Gate 1 with the user's approval (D17): NULL-safe reachability
+fragments, an `internal` generation error kind, and `campaign_id` on provider
+requests so the duplicate oracle counts only one message under two keys.
 
 ## 5. Wave 2 · F1: brief → validated segment → audience counts
 

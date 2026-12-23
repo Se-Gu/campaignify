@@ -364,3 +364,38 @@ Each one has a reason:
   - Production would need authentication, an approver role and an audit trail
     of who approved.
 - **Decided by:** proposed by Claude and not contested.
+
+## D17. Contract changes at Gate 1
+
+Three changes to the Wave 0 contracts, found while merging Wave 1.
+
+- **Reachability fragments are NULL-safe** (`segment/rule.go`).
+  - **Context:** the valid-address fragments matched a regex directly against
+    `phone_number`/`email`, which may be NULL. NULL ~ regex is NULL, so such a
+    user fell out of every count bucket instead of counting as
+    `invalid_address`. Sending was never affected: NULL is not true.
+  - **Decision:** wrap both in `coalesce(…, false)` in the contract, so the
+    compiler and the worker's send-time re-check share the fix.
+  - **Alternative:** keep the fix in the compiler only. Rejected: the worker
+    would have to remember the same trap.
+- **`generation` has an `internal` error kind.**
+  - **Context:** failing to record an attempt in `llm_generations` was
+    reported as `upstream`, so the API said "model unavailable" for our own
+    database failure.
+  - **Decision:** add `ErrInternal`, mapped to the API's existing `internal`
+    code (500). No new HTTP error code.
+- **Provider requests carry `campaign_id`; a duplicate is one message under
+  two keys** (`providerapi`, `mockprovider`, `delivery`).
+  - **Context:** the oracle counted "same recipient and same copy under two
+    keys". Two legitimate campaigns with identical copy showed up as 68 and 74
+    duplicates on the first walk-through.
+  - **Decision:** requests carry `campaign_id`, and a duplicate is the same
+    (campaign, channel, recipient) accepted under two keys. The copy is not
+    part of the key, so a re-rendered body under a new key is still caught.
+  - **Alternatives:** compare copy only within a time window (guesswork); or
+    trust our own `messages` table (not an independent oracle).
+  - **Consequences:** a real provider would not need the field; it is a test
+    aid. One message per (campaign, channel, recipient) is already a database
+    constraint, so this key matches what "the same message" means.
+- **Decided by:** proposed by Claude at Gate 1; approved by the user.
+

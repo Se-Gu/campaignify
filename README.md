@@ -63,8 +63,7 @@ Current state, kept up to date as each wave lands:
 - **Delivery:** happy path only. No rate limiter, no retries or provider fault
   handling, no `Retry-After`, no consent re-check at send time. A send that
   fails stays `sending`, and its campaign never completes.
-- **Mock provider:** no faults yet. Its duplicate counter also counts the same
-  copy sent to one person by two different campaigns.
+- **Mock provider:** no faults yet.
 - **UI:** no editing, preview or group builder yet; copy counters count the
   template, not the worst case with placeholders filled in.
 - **Operations:** no `/metrics` endpoint yet; `/readyz` checks Postgres only.
