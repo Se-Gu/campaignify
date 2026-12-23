@@ -18,7 +18,7 @@ func TestRender(t *testing.T) {
 		{"empty value uses the fallback", "{{city|Türkiye}}", "Türkiye"},
 		{"empty value and no fallback", "[{{city}}]", "[]"},
 		{"empty fallback", "[{{city|}}]", "[]"},
-		{"absent value uses the fallback", "{{first_name}}", "Ayşe"},
+		{"value without a fallback", "{{first_name}}", "Ayşe"},
 		{"several", "{{first_name}} {{last_name}} {{city|x}}", "Ayşe Yılmaz x"},
 		{"no placeholders", "Sepetin seni bekliyor.", "Sepetin seni bekliyor."},
 		{"empty template", "", ""},
