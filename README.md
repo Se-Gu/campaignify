@@ -27,6 +27,15 @@ To use Claude instead of the mock, copy `.env.example` to `.env` and set
 such as OpenRouter, `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN` and the
 gateway's model name (D27). Then run the same `docker compose up` command.
 
+The mock provider fails a few requests by default (2% 5xx, 0.2% 429, 0.5%
+accepted and then dropped), and retries absorb them, so most campaigns end with
+everything sent. To watch retries and failures on the dashboard, raise the
+rates:
+
+```sh
+MOCK_ERROR_RATE=0.3 MOCK_THROTTLE_RATE=0.05 docker compose up -d --wait mockprovider
+```
+
 ## Test it
 
 ```sh

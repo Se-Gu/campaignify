@@ -53,6 +53,16 @@ services:
   mockprovider:
     <<: *backend
     command: ["/app/mockprovider"]
+    environment:
+      <<: *backend-env
+      # Fault rates, passed through only when set (defaults: 2% 5xx, 0.2% 429,
+      # 0.5% accepted then dropped, 1% slow). Raise them to watch retries.
+      MOCK_ERROR_RATE:
+      MOCK_THROTTLE_RATE:
+      MOCK_DROP_RATE:
+      MOCK_SPIKE_RATE:
+      MOCK_RETRY_AFTER:
+      MOCK_SEED:
     healthcheck:
       <<: *healthcheck
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8090/healthz"]
