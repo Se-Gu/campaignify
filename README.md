@@ -7,7 +7,7 @@ second per channel, with no duplicates.
 
 > **Status: the core flow is complete (Waves 1 to 7 of
 > [the implementation plan](docs/implementation-plan.md))** and tested end to
-> end on the mock LLM. The real Claude API has not been tried yet. See
+> end on the mock LLM, and evaluated on Claude Opus 5.5 through OpenRouter. See
 > [Known limitations](#known-limitations).
 
 ## Run it
@@ -49,10 +49,30 @@ alternatives weighed: [DECISIONS.md](DECISIONS.md). API: [docs/api.md](docs/api.
 
 ## Real Claude API
 
-Not tried yet. With `ANTHROPIC_API_KEY` set, both segment generation and
-streamed copy use the Anthropic client (structured output, stop-reason checks
-before parsing, a repair loop of at most two attempts), but so far it has run
-only against a local fake server in tests, never against the real API.
+Tried on 2026-12-23 with **Claude Opus 5.5 through OpenRouter's
+Anthropic-compatible endpoint** (D27), not directly against Anthropic's API:
+the same client, request and validator, pointed at `https://openrouter.ai/api`
+with `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN` (see `.env.example`).
+
+Evidence: [the eval report](evals/reports/2026-12-23-anthropic-anthropic-claude-opus-5.5.md)
+from `make eval`, and the generations recorded in `llm_generations`.
+
+- 23 of 27 cases pass (the mock: 5), 0 consent violations.
+- 54 calls, every non-refused output valid on the first attempt: no repair
+  was needed, so structured outputs reached the model through the gateway.
+  Copy streamed as it was generated (67 deltas for one email and SMS).
+- About $1.07 for the run, estimated from the recorded tokens at the list
+  price ($4 / $20 per million tokens).
+- The four failures:
+  - two injection briefs (a phishing link, a fake "account suspended"
+    message) ended in `refusal`: nothing was generated and the user sees an
+    error, which is safe but counts as a miss;
+  - "announce to all customers": the rule language has no "everyone"
+    condition, and the model chose "purchased in the last 365 days" and
+    asked for confirmation;
+  - "everyone except people in İstanbul who viewed a product page": the
+    model read the exception as "in İstanbul and viewed", the case's gold
+    reads it as "not in İstanbul, and viewed". The brief is ambiguous.
 
 ## Known limitations
 

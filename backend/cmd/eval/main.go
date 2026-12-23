@@ -21,6 +21,7 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -115,6 +116,7 @@ func run() error {
 		Command:  strings.Join(os.Args, " "),
 		Provider: cfg.LLM.Provider,
 		Model:    client.Model(),
+		Endpoint: endpoint(cfg.LLM),
 		Prompts:  []string{prompts.SegmentVersion, prompts.ContentVersion},
 		Date:     clock.Now(),
 		Anchor:   anchor,
@@ -150,4 +152,18 @@ func envOr(key, def string) string {
 		return v
 	}
 	return def
+}
+
+// endpoint names the host the model is called through, for the report.
+func endpoint(c platform.LLMConfig) string {
+	if c.Provider != platform.LLMProviderAnthropic {
+		return ""
+	}
+	if c.BaseURL == "" {
+		return "api.anthropic.com"
+	}
+	if u, err := url.Parse(c.BaseURL); err == nil && u.Host != "" {
+		return u.Host
+	}
+	return c.BaseURL
 }

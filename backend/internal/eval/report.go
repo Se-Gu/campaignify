@@ -14,6 +14,9 @@ type Report struct {
 	Command  string
 	Provider string
 	Model    string
+	// Endpoint is the host the model was called through (the API's own when
+	// ANTHROPIC_BASE_URL is empty, D27); empty for the mock.
+	Endpoint string
 	// Prompts names the prompt versions the run used.
 	Prompts []string
 	Date    time.Time
@@ -154,6 +157,9 @@ func (r Report) WriteMarkdown(w io.Writer) error {
 	p("")
 	p("- **Command:** `%s`", r.Command)
 	p("- **Provider:** %s", r.Provider)
+	if r.Endpoint != "" {
+		p("- **Endpoint:** %s", r.Endpoint)
+	}
 	p("- **Model:** %s", r.Model)
 	p("- **Prompt versions:** %s", strings.Join(r.Prompts, ", "))
 	p("- **Date:** %s", r.Date.UTC().Format("2006-01-02 15:04 UTC"))
