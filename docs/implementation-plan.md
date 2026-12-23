@@ -29,8 +29,9 @@
 
   The next wave starts only after its gate passes.
 - **Agent configuration, as the user decided:**
-  - every spawned agent runs on **Claude Opus 5.5 at medium effort** (Agent
-    tool: `model: opus`, `effort: medium`);
+  - every spawned agent and subagent runs on **Claude Sonnet 5.5 at medium
+    effort** (Agent tool: `model: sonnet`, `effort: medium`). Waves 0–2 ran on
+    Opus 5.5; the user switched from Wave 3 on (D19);
   - each runs in its own git worktree (`isolation: worktree`);
   - all agents of a wave are spawned in one message;
   - **agents only write code.** They run no tests and no downloads (images,
@@ -56,7 +57,7 @@ flowchart LR
   W7 --> W8["Wave 8<br/>submission"]
 ```
 
-| Wave | Feature | Agents in parallel (Opus 5.5, medium effort) |
+| Wave | Feature | Agents in parallel (Sonnet 5.5, medium effort) |
 |---|---|---|
 | 0 | Foundation and contracts | main session: contracts ‖ `W0-infra` |
 | 1 | Walking skeleton | `W1-gen-path` · `W1-send-path` · `W1-api-path` · `W1-web` |

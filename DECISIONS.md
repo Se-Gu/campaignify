@@ -421,3 +421,19 @@ Three changes to the Wave 0 contracts, found while merging Wave 1.
   millions of events the UPDATE would be slow; a real system has real events
   and no seed.
 - **Decided by:** proposed by the W2-seed agent, checked at Gate 2.
+
+## D19. Agents run on Sonnet 5.5 from Wave 3
+
+- **Context:** Waves 0–2 ran every agent on Opus 5.5 at medium effort.
+- **Decision:** from Wave 3 on, every agent and subagent runs on Sonnet 5.5
+  at medium effort. The main session (planning, gates, merges, reviews) is
+  unchanged. This is about the coding agents only; the product's own model is
+  D10 and does not change.
+- **Alternatives:** keep Opus 5.5 for agents.
+- **Why:** the user's call. The cards are narrow, the contracts are frozen,
+  and every branch passes the gate's tests before it merges, so a smaller,
+  faster model fits the work.
+- **Consequences:** more fixes may land at the gate; the gate's tests and
+  review are what catch them. The three Wave 3 agents first spawned on Opus
+  were stopped before they had written anything and spawned again.
+- **Decided by:** the user.
