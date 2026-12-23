@@ -5,6 +5,7 @@ import { RouterLink, useRouter } from 'vue-router'
 import CopyCards from '../composer/CopyCards.vue'
 import SegmentCard from '../composer/SegmentCard.vue'
 import { useComposer } from '../composer/store.ts'
+import { useSegmentSchema } from '../composer/segmentSchema.ts'
 import { TESTIDS } from '../testids.ts'
 import ErrorNotice from '../ui/ErrorNotice.vue'
 
@@ -12,6 +13,10 @@ const props = defineProps<{ id?: string }>()
 const router = useRouter()
 const composer = useComposer()
 const s = composer.state
+// Labels for the segment card's chips. Without them the card shows the
+// server's rule_text, so a failed load costs readability, not correctness;
+// it is tried again on the next visit to a campaign.
+const segmentSchema = useSegmentSchema()
 
 const BRIEF_LIMIT = 2000
 const brief = ref('')
@@ -26,6 +31,7 @@ watch(
       brief.value = ''
     } else {
       void composer.loadCampaign(id)
+      void segmentSchema.load()
     }
   },
   { immediate: true },
@@ -146,6 +152,7 @@ function reload() {
 
         <SegmentCard
           :segment="campaign.segment"
+          :schema="segmentSchema.state.schema"
           :loading="s.segment.loading"
           :error="s.segment.error"
           :editable="editable"
