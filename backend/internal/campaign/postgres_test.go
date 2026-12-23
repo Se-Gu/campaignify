@@ -374,13 +374,14 @@ func TestApproveInsertsOneMessageAndJobPerReachableRecipient(t *testing.T) {
 	}
 }
 
-// Concurrent approvals of the same version: every caller gets the same
-// result, and the audience is snapshotted once.
+// 20 concurrent approvals of the same version (real goroutines released
+// together): every caller gets the same result, and the database holds one
+// audience and one River job per message, whatever the callers return.
 func TestConcurrentApprovalsSnapshotOnce(t *testing.T) {
 	e := newEnv(t)
 	c := readyCampaign(t, e)
 
-	const n = 8
+	const n = 20
 	results := make([]campaign.ApproveResult, n)
 	errs := make([]error, n)
 	var wg sync.WaitGroup
@@ -403,10 +404,19 @@ func TestConcurrentApprovalsSnapshotOnce(t *testing.T) {
 			t.Errorf("approval %d returned %+v, approval 0 %+v", i, results[i], results[0])
 		}
 	}
-	msgs := messages(t, e.pool)
-	if len(msgs) != 3 {
-		t.Fatalf("%d messages, want 3", len(msgs))
+
+	// What matters is stored: one row per (channel, recipient), one job per row.
+	var rows, distinct, jobs int
+	err := e.pool.QueryRow(context.Background(), `
+		SELECT count(*), count(DISTINCT (campaign_id, channel, recipient)), (SELECT count(*) FROM river_job)
+		FROM messages`).Scan(&rows, &distinct, &jobs)
+	if err != nil {
+		t.Fatal(err)
 	}
+	if rows != 3 || distinct != 3 || jobs != 3 {
+		t.Fatalf("after %d concurrent approvals: %d messages (%d distinct), %d jobs; want 3, 3, 3", n, rows, distinct, jobs)
+	}
+	msgs := messages(t, e.pool)
 	requireOneJobPerMessage(t, msgs, sendJobs(t, e.pool))
 }
 
