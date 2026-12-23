@@ -1,19 +1,26 @@
-// Wave 0 stub: the Gate 1 wiring replaces this file with the River delivery worker.
-// Until then it only serves /healthz and /readyz on HTTP_ADDR (default
-// :8081), so Compose healthchecks and depends_on work before the real
-// binary exists. It uses the standard library only on purpose.
+// Command worker runs the River delivery workers and the campaign finaliser
+// (architecture §6.2), with /healthz and /readyz on HTTP_ADDR (default
+// :8081). It never talks to the LLM. Several replicas run at once.
 package main
 
 import (
 	"context"
 	"errors"
-	"io"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/riverdriver/riverpgxv5"
+
+	"github.com/Se-Gu/campaignify/backend/internal/content"
+	"github.com/Se-Gu/campaignify/backend/internal/delivery"
+	"github.com/Se-Gu/campaignify/backend/internal/platform"
+	"github.com/Se-Gu/campaignify/backend/internal/store"
 )
 
 const (
@@ -22,48 +29,60 @@ const (
 )
 
 func main() {
-	log := slog.New(slog.NewJSONHandler(os.Stdout, nil)).With("service", service)
-
-	addr := os.Getenv("HTTP_ADDR")
-	if addr == "" {
-		addr = defaultAddr
+	cfg, err := platform.Load(defaultAddr)
+	if err != nil {
+		slog.New(slog.NewJSONHandler(os.Stderr, nil)).With("service", service).Error("invalid configuration", slog.Any("err", err))
+		os.Exit(1)
 	}
-
-	ok := func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		_, _ = io.WriteString(w, "ok")
-	}
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", ok)
-	mux.HandleFunc("GET /readyz", ok)
-
-	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
-
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
-	defer stop()
-
-	errc := make(chan error, 1)
-	go func() {
-		log.Info("listening (wave 0 stub)", "addr", addr)
-		errc <- srv.ListenAndServe()
-	}()
-
-	select {
-	case err := <-errc:
-		if !errors.Is(err, http.ErrServerClosed) {
-			log.Error("server failed", "err", err)
-			os.Exit(1)
-		}
-		return
-	case <-ctx.Done():
-	}
-
-	log.Info("shutting down")
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	if err := srv.Shutdown(shutdownCtx); err != nil {
-		log.Error("shutdown failed", "err", err)
+	log := platform.NewLogger(os.Stdout, cfg.LogLevel, service)
+	if err := run(cfg, log); err != nil {
+		log.Error("worker failed", slog.Any("err", err))
 		os.Exit(1)
 	}
 	log.Info("stopped")
+}
+
+func run(cfg platform.Config, log *slog.Logger) error {
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+	defer stop()
+
+	pool, err := store.Open(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+
+	_, metrics := platform.NewRegistry()
+	rcfg, err := delivery.NewClientConfig(cfg.Delivery, delivery.Deps{
+		Pool:        pool,
+		HTTP:        &http.Client{Timeout: cfg.Delivery.ProviderTimeout},
+		ProviderURL: cfg.Delivery.ProviderURL,
+		Content:     content.NewEngine(cfg.Content.URLAllowlist),
+		Clock:       platform.RealClock(),
+		Log:         log,
+		Metrics:     metrics,
+	})
+	if err != nil {
+		return err
+	}
+	rc, err := river.NewClient[pgx.Tx](riverpgxv5.New(pool), rcfg)
+	if err != nil {
+		return err
+	}
+	if err := rc.Start(ctx); err != nil {
+		return err
+	}
+
+	mux := http.NewServeMux()
+	platform.MountHealth(mux, platform.Check{Name: "postgres", Fn: pool.Ping})
+	srv := &http.Server{Addr: cfg.HTTPAddr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+
+	log.Info("starting", slog.Any("config", cfg))
+	serveErr := platform.Serve(ctx, srv, log, 10*time.Second)
+
+	// Let running sends finish (bounded by JOB_TIMEOUT); unfinished jobs are
+	// rescued by another worker after RESCUE_STUCK_AFTER.
+	stopCtx, cancel := context.WithTimeout(context.Background(), cfg.Delivery.JobTimeout+5*time.Second)
+	defer cancel()
+	return errors.Join(serveErr, rc.Stop(stopCtx))
 }

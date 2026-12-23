@@ -1,19 +1,30 @@
-// Wave 0 stub: the Gate 1 wiring replaces this file with the HTTP API.
-// Until then it only serves /healthz and /readyz on HTTP_ADDR (default
-// :8080), so Compose healthchecks and depends_on work before the real
-// binary exists. It uses the standard library only on purpose.
+// Command api serves the HTTP API and its SSE streams (architecture §9) with
+// /healthz and /readyz on HTTP_ADDR (default :8080). It runs no migrations:
+// the setup service does that before the api starts.
 package main
 
 import (
 	"context"
-	"errors"
-	"io"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/riverdriver/riverpgxv5"
+
+	"github.com/Se-Gu/campaignify/backend/internal/campaign"
+	"github.com/Se-Gu/campaignify/backend/internal/content"
+	"github.com/Se-Gu/campaignify/backend/internal/generation"
+	"github.com/Se-Gu/campaignify/backend/internal/httpapi"
+	"github.com/Se-Gu/campaignify/backend/internal/llm"
+	"github.com/Se-Gu/campaignify/backend/internal/platform"
+	"github.com/Se-Gu/campaignify/backend/internal/progress"
+	"github.com/Se-Gu/campaignify/backend/internal/segment"
+	"github.com/Se-Gu/campaignify/backend/internal/store"
 )
 
 const (
@@ -22,48 +33,73 @@ const (
 )
 
 func main() {
-	log := slog.New(slog.NewJSONHandler(os.Stdout, nil)).With("service", service)
-
-	addr := os.Getenv("HTTP_ADDR")
-	if addr == "" {
-		addr = defaultAddr
+	cfg, err := platform.Load(defaultAddr)
+	if err != nil {
+		slog.New(slog.NewJSONHandler(os.Stderr, nil)).With("service", service).Error("invalid configuration", slog.Any("err", err))
+		os.Exit(1)
 	}
-
-	ok := func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		_, _ = io.WriteString(w, "ok")
-	}
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", ok)
-	mux.HandleFunc("GET /readyz", ok)
-
-	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
-
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
-	defer stop()
-
-	errc := make(chan error, 1)
-	go func() {
-		log.Info("listening (wave 0 stub)", "addr", addr)
-		errc <- srv.ListenAndServe()
-	}()
-
-	select {
-	case err := <-errc:
-		if !errors.Is(err, http.ErrServerClosed) {
-			log.Error("server failed", "err", err)
-			os.Exit(1)
-		}
-		return
-	case <-ctx.Done():
-	}
-
-	log.Info("shutting down")
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	if err := srv.Shutdown(shutdownCtx); err != nil {
-		log.Error("shutdown failed", "err", err)
+	log := platform.NewLogger(os.Stdout, cfg.LogLevel, service)
+	if err := run(cfg, log); err != nil {
+		log.Error("api failed", slog.Any("err", err))
 		os.Exit(1)
 	}
 	log.Info("stopped")
+}
+
+func run(cfg platform.Config, log *slog.Logger) error {
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+	defer stop()
+
+	pool, err := store.Open(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+
+	clock := platform.RealClock()
+	client, err := llm.New(cfg.LLM, clock)
+	if err != nil {
+		return err
+	}
+	segments := segment.NewEngine()
+	gen := generation.New(generation.Config{
+		LLM:      client,
+		Segments: segments,
+		Content:  content.NewEngine(cfg.Content.URLAllowlist),
+		DB:       pool,
+		Clock:    clock,
+		Log:      log,
+		Timeout:  cfg.LLM.Timeout,
+	})
+
+	// Insert-only River client: approval inserts the send jobs in its own
+	// transaction. River copies Config.MaxAttempts into every inserted job,
+	// so it must be the configured value, not River's default.
+	rc, err := river.NewClient[pgx.Tx](riverpgxv5.New(pool), &river.Config{MaxAttempts: cfg.Delivery.MaxAttempts})
+	if err != nil {
+		return err
+	}
+
+	svc, err := campaign.New(campaign.Deps{
+		Pool:         pool,
+		River:        rc,
+		Generation:   gen,
+		Segments:     segments,
+		Progress:     progress.New(pool, clock),
+		Clock:        clock,
+		Log:          log,
+		SendDeadline: cfg.Delivery.Deadline,
+	})
+	if err != nil {
+		return err
+	}
+
+	mux := http.NewServeMux()
+	platform.MountHealth(mux, platform.Check{Name: "postgres", Fn: pool.Ping})
+	mux.Handle("/api/", httpapi.New(svc, log, httpapi.Options{}))
+
+	// No WriteTimeout: SSE responses stay open for as long as the stream runs.
+	srv := &http.Server{Addr: cfg.HTTPAddr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	log.Info("starting", slog.Any("config", cfg))
+	return platform.Serve(ctx, srv, log, 10*time.Second)
 }
