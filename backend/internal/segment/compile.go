@@ -22,6 +22,14 @@ var textColumns = map[string]string{
 	"gender":   "u.gender",
 }
 
+// numberExprs is the whitelisted map for number attributes: a SQL
+// expression over u whose one %s is today's UTC date as a bind parameter.
+// Age is in whole years on that date; a user without a birthday never
+// matches, whatever the operator.
+var numberExprs = map[string]string{
+	"age": "u.birthday IS NOT NULL AND date_part('year', age(%s::date, u.birthday))::int",
+}
+
 // compareSQL maps a comparison operator to its SQL token.
 var compareSQL = map[string]string{
 	OpEq: "=", OpNeq: "<>", OpGt: ">", OpGte: ">=", OpLt: "<", OpLte: "<=",
@@ -74,17 +82,16 @@ func compileCondition(p *params, c Condition, now time.Time) (string, error) {
 		return "", fmt.Errorf("operator %q", c.Operator)
 
 	case TypeAttributeNumber:
-		if c.Attribute != "age" {
+		expr, ok := numberExprs[c.Attribute]
+		if !ok {
 			return "", fmt.Errorf("no column for attribute %q", c.Attribute)
 		}
 		op, ok := compareSQL[c.Operator]
 		if !ok || c.Value == nil {
 			return "", fmt.Errorf("operator %q", c.Operator)
 		}
-		// Age in whole years on now's UTC date; users without a birthday never match.
 		today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
-		return fmt.Sprintf("(u.birthday IS NOT NULL AND date_part('year', age(%s::date, u.birthday))::int %s %s::int)",
-			p.add(today), op, p.add(*c.Value)), nil
+		return fmt.Sprintf("("+expr+" %s %s::int)", p.add(today), op, p.add(*c.Value)), nil
 
 	case TypeEvent:
 		if _, ok := eventsByName[c.Event]; !ok {
