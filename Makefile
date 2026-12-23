@@ -3,7 +3,8 @@
 #   make test            Go (vet + race), then web unit, then e2e; exit code is the result
 #   make test-go PKG=./internal/segment/...
 #   make test-web | e2e | eval
-#   make check           offline compile + type-check, no tests (what agents run)
+#   make check           offline gofmt + compile + type-check, no tests (what agents run)
+#   make doc Q='<pkg> [symbol]'  offline Go docs for a pinned dependency
 
 SHELL := /bin/sh
 
@@ -26,15 +27,16 @@ endef
 RUN_GO  := PKG='$(PKG)' $(TEST_COMPOSE) run --rm gotest
 # Compile and type-check only, offline: no databases, no tests, no downloads
 # (GOPROXY=off, npm --offline). The one command parallel agents may run.
-RUN_CHECK := $(TEST_COMPOSE) run --rm --no-deps -T -e GOPROXY=off gotest sh -c 'test -z "$$(gofmt -l . | tee /dev/stderr)" && go build ./... && go vet ./...' \
+RUN_CHECK := $(TEST_COMPOSE) run --rm --no-deps -T -e GOPROXY=off gotest sh -c 'test -z "$$(gofmt -l . | tee /dev/stderr)" && go build ./... && go build -tags tools ./internal/platform/ && go vet ./...' \
 	&& $(TEST_COMPOSE) run --rm --no-deps -T webtest sh -c 'npm ci --offline --no-progress >/dev/null && npm run typecheck'
+RUN_DOC := $(TEST_COMPOSE) run --rm --no-deps -T -e GOPROXY=off -e GOFLAGS='-mod=readonly -tags=tools' gotest go doc $(Q)
 RUN_WEB := $(TEST_COMPOSE) run --rm webtest
 # Pull the Playwright image (about 2 GB) before anything starts, so a slow
 # first pull shows progress and a failed one exits non-zero at once. Only when
 # missing: later runs need no registry access.
 RUN_E2E := $(TEST_COMPOSE) pull --policy missing e2e && $(TEST_COMPOSE) build $(APP_SERVICES) && $(TEST_COMPOSE) run --rm e2e
 
-.PHONY: up down test test-go test-web e2e eval check
+.PHONY: up down test test-go test-web e2e eval check doc
 
 up:
 	docker compose up --build
@@ -56,6 +58,12 @@ e2e:
 
 check:
 	$(call in_test_project,$(RUN_CHECK))
+
+# Go package docs, offline, from the module cache in the container, e.g.
+#   make doc Q='github.com/anthropics/anthropic-sdk-go/v2 OutputConfigParam'
+doc:
+	@test -n "$(Q)" || { echo "usage: make doc Q='<package> [symbol]'" >&2; exit 2; }
+	$(call in_test_project,$(RUN_DOC))
 
 # Runs the eval binary (a stub until Wave 7, which exits 2). It goes through
 # the dev stack's network and environment, so a set ANTHROPIC_API_KEY is used.
