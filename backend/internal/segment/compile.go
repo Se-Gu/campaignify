@@ -111,16 +111,13 @@ func compileCondition(p *params, c Condition, now time.Time) (string, error) {
 	return "", fmt.Errorf("condition type %q", c.Type)
 }
 
-// reachableSQL is the per-channel reachability predicate (§6.5). The address
-// check is coalesced: a NULL address makes the regex NULL, which must count
-// as invalid, not vanish from every bucket.
+// reachableSQL is the per-channel reachability predicate (§6.5). The
+// contract's fragments are NULL-safe, so a missing address counts as invalid.
 func reachableSQL(ch channel.Channel) string {
 	return "(" + ConsentSQL(ch) + " AND " + validSQL(ch) + ")"
 }
 
-func validSQL(ch channel.Channel) string {
-	return "coalesce(" + ValidAddressSQL(ch) + ", false)"
-}
+func validSQL(ch channel.Channel) string { return ValidAddressSQL(ch) }
 
 // countSQL builds the Counts query around a compiled predicate.
 func countSQL(pred string) string {

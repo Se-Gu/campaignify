@@ -181,7 +181,9 @@ type Engine interface {
 
 // Reachability, shared by the compiler (§6.5) and the worker's send-time
 // re-check, so both agree on who may receive a message. Each fragment refers
-// to the users table as "u" and takes no arguments.
+// to the users table as "u" and takes no arguments. Every fragment is true or
+// false, never NULL: a missing address is invalid, so it counts in the
+// invalid-address bucket instead of vanishing from every bucket.
 const (
 	SQLRecipientSMS   = `btrim(u.phone_number)`
 	SQLRecipientEmail = `lower(btrim(u.email))`
@@ -189,8 +191,8 @@ const (
 	SQLConsentSMS   = `(u.gdpr_optin AND u.sms_optin)`
 	SQLConsentEmail = `(u.gdpr_optin AND u.email_optin)`
 
-	SQLValidAddressSMS   = `(btrim(u.phone_number) ~ '^\+[1-9][0-9]{7,14}$')`
-	SQLValidAddressEmail = `(lower(btrim(u.email)) ~ '^[a-z0-9._%+-]+@[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$')`
+	SQLValidAddressSMS   = `coalesce(btrim(u.phone_number) ~ '^\+[1-9][0-9]{7,14}$', false)`
+	SQLValidAddressEmail = `coalesce(lower(btrim(u.email)) ~ '^[a-z0-9._%+-]+@[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$', false)`
 )
 
 // RecipientSQL, ConsentSQL and ValidAddressSQL return the fragment for ch.
