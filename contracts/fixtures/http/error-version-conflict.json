@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "version_conflict",
+    "message": "the campaign changed since you reviewed it (you reviewed version 2, it is now version 3)"
+  }
+}

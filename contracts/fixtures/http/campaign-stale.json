@@ -1,0 +1,72 @@
+{
+  "id": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+  "brief": "İstanbul'da son 30 günde sepete ürün ekleyip satın almayan kullanıcılara %20 indirim kampanyası hazırla.",
+  "status": "ready",
+  "version": 4,
+  "segment": {
+    "rule": {
+      "segment_name": "İstanbul sepeti terk edenler",
+      "groups_operator": "and",
+      "groups": [
+        {
+          "operator": "and",
+          "conditions": [
+            {
+              "type": "attribute_text",
+              "attribute": "city",
+              "operator": "is",
+              "values": [
+                "İstanbul"
+              ]
+            },
+            {
+              "type": "event",
+              "event": "item_added_to_cart",
+              "count_operator": "gte",
+              "count": 1,
+              "in_the_last_days": 14
+            },
+            {
+              "type": "event",
+              "event": "purchase",
+              "count_operator": "eq",
+              "count": 0,
+              "in_the_last_days": 14
+            }
+          ]
+        }
+      ],
+      "assumptions": [
+        "\"Sepete ürün ekleyip satın almayan\" was read as: added to cart at least once and purchased nothing, both in the last 14 days."
+      ],
+      "unsupported": []
+    },
+    "rule_text": "City is one of İstanbul AND Added to cart at least 1 time in the last 14 days AND Purchased exactly 0 times in the last 14 days",
+    "counts": {
+      "matched": 236,
+      "sms": {
+        "reachable": 141,
+        "no_consent": 70,
+        "invalid_address": 20,
+        "duplicate_address": 5
+      },
+      "email": {
+        "reachable": 166,
+        "no_consent": 57,
+        "invalid_address": 11,
+        "duplicate_address": 2
+      }
+    }
+  },
+  "content": {
+    "sms": "{{first_name|Değerli müşterimiz}}, sepetindeki ürünler seni bekliyor! Bugüne özel %20 indirimle siparişini tamamla.",
+    "email_subject": "{{first_name|Merhaba}}, sepetin için %20 indirim seni bekliyor",
+    "email_body": "Merhaba {{first_name|değerli müşterimiz}},\n\nSepetine eklediğin ürünler hâlâ seni bekliyor. Bugüne özel %20 indirimle siparişini tamamlayabilirsin.\n\nİndirim ödeme adımında otomatik olarak uygulanır.\n\nSevgiler,\nMağaza ekibi"
+  },
+  "copy_stale": true,
+  "approved_version": null,
+  "approved_at": null,
+  "completed_at": null,
+  "created_at": "2026-12-23T09:00:00Z",
+  "updated_at": "2026-12-23T09:03:30Z"
+}

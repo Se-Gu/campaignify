@@ -1,0 +1,51 @@
+{
+  "error": {
+    "code": "generation_failed",
+    "message": "the model's segment was still invalid after 2 repair attempts; edit it in the builder",
+    "fields": [
+      {
+        "path": "groups[0].conditions[0].values[0]",
+        "code": "unknown_value",
+        "message": "\"Istanbul\" is not a known city; did you mean \"İstanbul\"?"
+      }
+    ],
+    "attempts": 3,
+    "last_output": {
+      "segment_name": "İstanbul sepeti terk edenler",
+      "groups_operator": "and",
+      "groups": [
+        {
+          "operator": "and",
+          "conditions": [
+            {
+              "type": "attribute_text",
+              "attribute": "city",
+              "operator": "is",
+              "values": [
+                "Istanbul"
+              ]
+            },
+            {
+              "type": "event",
+              "event": "item_added_to_cart",
+              "count_operator": "gte",
+              "count": 1,
+              "in_the_last_days": 30
+            },
+            {
+              "type": "event",
+              "event": "purchase",
+              "count_operator": "eq",
+              "count": 0,
+              "in_the_last_days": 30
+            }
+          ]
+        }
+      ],
+      "assumptions": [
+        "\"Sepete ürün ekleyip satın almayan\" was read as: added to cart at least once and purchased nothing, both in the last 30 days."
+      ],
+      "unsupported": []
+    }
+  }
+}

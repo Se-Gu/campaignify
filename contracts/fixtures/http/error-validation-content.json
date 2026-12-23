@@ -1,0 +1,18 @@
+{
+  "error": {
+    "code": "validation_failed",
+    "message": "the copy is invalid",
+    "fields": [
+      {
+        "path": "sms",
+        "code": "too_long",
+        "message": "sms is 172 characters after worst-case rendering; the limit is 160"
+      },
+      {
+        "path": "email_subject",
+        "code": "unknown_placeholder",
+        "message": "{{email}} is not a known placeholder; use first_name, last_name or city"
+      }
+    ]
+  }
+}

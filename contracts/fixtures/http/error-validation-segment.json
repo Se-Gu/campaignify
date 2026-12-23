@@ -1,0 +1,18 @@
+{
+  "error": {
+    "code": "validation_failed",
+    "message": "the segment rule is invalid",
+    "fields": [
+      {
+        "path": "groups[0].conditions[0].values[0]",
+        "code": "unknown_value",
+        "message": "\"Istanbul\" is not a known city; did you mean \"İstanbul\"?"
+      },
+      {
+        "path": "groups[0].conditions[1].in_the_last_days",
+        "code": "out_of_range",
+        "message": "in_the_last_days must be between 1 and 365, got 400"
+      }
+    ]
+  }
+}

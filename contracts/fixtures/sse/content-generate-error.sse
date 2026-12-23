@@ -1,0 +1,261 @@
+event: content.delta
+data: {"attempt":1,"field":"sms","text":"{{first_name|Değer"}
+
+event: content.delta
+data: {"attempt":1,"field":"sms","text":"li müşterimiz}}, s"}
+
+event: content.delta
+data: {"attempt":1,"field":"sms","text":"epetine eklediğin "}
+
+event: content.delta
+data: {"attempt":1,"field":"sms","text":"ürünler hâlâ seni "}
+
+event: content.delta
+data: {"attempt":1,"field":"sms","text":"bekliyor! Yalnızca"}
+
+event: content.delta
+data: {"attempt":1,"field":"sms","text":" bugün geçerli %20"}
+
+event: content.delta
+data: {"attempt":1,"field":"sms","text":" indirim fırsatını"}
+
+event: content.delta
+data: {"attempt":1,"field":"sms","text":" kaçırma, siparişi"}
+
+event: content.delta
+data: {"attempt":1,"field":"sms","text":"ni şimdi tamamla v"}
+
+event: content.delta
+data: {"attempt":1,"field":"sms","text":"e kargoyu bedavaya"}
+
+event: content.delta
+data: {"attempt":1,"field":"sms","text":" getir."}
+
+event: content.delta
+data: {"attempt":1,"field":"email_subject","text":"{{first_name|Merha"}
+
+event: content.delta
+data: {"attempt":1,"field":"email_subject","text":"ba}}, sepetin için"}
+
+event: content.delta
+data: {"attempt":1,"field":"email_subject","text":" %20 indirim seni "}
+
+event: content.delta
+data: {"attempt":1,"field":"email_subject","text":"bekliyor"}
+
+event: content.delta
+data: {"attempt":1,"field":"email_body","text":"Merhaba {{first_na"}
+
+event: content.delta
+data: {"attempt":1,"field":"email_body","text":"me|değerli müşteri"}
+
+event: content.delta
+data: {"attempt":1,"field":"email_body","text":"miz}},\n\nSepetine e"}
+
+event: content.delta
+data: {"attempt":1,"field":"email_body","text":"klediğin ürünler h"}
+
+event: content.delta
+data: {"attempt":1,"field":"email_body","text":"âlâ seni bekliyor."}
+
+event: content.delta
+data: {"attempt":1,"field":"email_body","text":" Bugüne özel %20 i"}
+
+event: content.delta
+data: {"attempt":1,"field":"email_body","text":"ndirimle siparişin"}
+
+event: content.delta
+data: {"attempt":1,"field":"email_body","text":"i tamamlayabilirsi"}
+
+event: content.delta
+data: {"attempt":1,"field":"email_body","text":"n.\n\nİndirim ödeme "}
+
+event: content.delta
+data: {"attempt":1,"field":"email_body","text":"adımında otomatik "}
+
+event: content.delta
+data: {"attempt":1,"field":"email_body","text":"olarak uygulanır.\n"}
+
+event: content.delta
+data: {"attempt":1,"field":"email_body","text":"\nSevgiler,\nMağaza "}
+
+event: content.delta
+data: {"attempt":1,"field":"email_body","text":"ekibi"}
+
+event: content.reset
+data: {"attempt":2,"errors":[{"path":"sms","code":"too_long","message":"sms is 172 characters after worst-case rendering; the limit is 160"}]}
+
+event: content.delta
+data: {"attempt":2,"field":"sms","text":"{{first_name|Değer"}
+
+event: content.delta
+data: {"attempt":2,"field":"sms","text":"li müşterimiz}}, s"}
+
+event: content.delta
+data: {"attempt":2,"field":"sms","text":"epetine eklediğin "}
+
+event: content.delta
+data: {"attempt":2,"field":"sms","text":"ürünler hâlâ seni "}
+
+event: content.delta
+data: {"attempt":2,"field":"sms","text":"bekliyor! Yalnızca"}
+
+event: content.delta
+data: {"attempt":2,"field":"sms","text":" bugün geçerli %20"}
+
+event: content.delta
+data: {"attempt":2,"field":"sms","text":" indirim fırsatını"}
+
+event: content.delta
+data: {"attempt":2,"field":"sms","text":" kaçırma, siparişi"}
+
+event: content.delta
+data: {"attempt":2,"field":"sms","text":"ni şimdi tamamla v"}
+
+event: content.delta
+data: {"attempt":2,"field":"sms","text":"e kargoyu bedavaya"}
+
+event: content.delta
+data: {"attempt":2,"field":"sms","text":" getir."}
+
+event: content.delta
+data: {"attempt":2,"field":"email_subject","text":"{{first_name|Merha"}
+
+event: content.delta
+data: {"attempt":2,"field":"email_subject","text":"ba}}, sepetin için"}
+
+event: content.delta
+data: {"attempt":2,"field":"email_subject","text":" %20 indirim seni "}
+
+event: content.delta
+data: {"attempt":2,"field":"email_subject","text":"bekliyor"}
+
+event: content.delta
+data: {"attempt":2,"field":"email_body","text":"Merhaba {{first_na"}
+
+event: content.delta
+data: {"attempt":2,"field":"email_body","text":"me|değerli müşteri"}
+
+event: content.delta
+data: {"attempt":2,"field":"email_body","text":"miz}},\n\nSepetine e"}
+
+event: content.delta
+data: {"attempt":2,"field":"email_body","text":"klediğin ürünler h"}
+
+event: content.delta
+data: {"attempt":2,"field":"email_body","text":"âlâ seni bekliyor."}
+
+event: content.delta
+data: {"attempt":2,"field":"email_body","text":" Bugüne özel %20 i"}
+
+event: content.delta
+data: {"attempt":2,"field":"email_body","text":"ndirimle siparişin"}
+
+event: content.delta
+data: {"attempt":2,"field":"email_body","text":"i tamamlayabilirsi"}
+
+event: content.delta
+data: {"attempt":2,"field":"email_body","text":"n.\n\nİndirim ödeme "}
+
+event: content.delta
+data: {"attempt":2,"field":"email_body","text":"adımında otomatik "}
+
+event: content.delta
+data: {"attempt":2,"field":"email_body","text":"olarak uygulanır.\n"}
+
+event: content.delta
+data: {"attempt":2,"field":"email_body","text":"\nSevgiler,\nMağaza "}
+
+event: content.delta
+data: {"attempt":2,"field":"email_body","text":"ekibi"}
+
+event: content.reset
+data: {"attempt":3,"errors":[{"path":"sms","code":"too_long","message":"sms is 172 characters after worst-case rendering; the limit is 160"}]}
+
+event: content.delta
+data: {"attempt":3,"field":"sms","text":"{{first_name|Değer"}
+
+event: content.delta
+data: {"attempt":3,"field":"sms","text":"li müşterimiz}}, s"}
+
+event: content.delta
+data: {"attempt":3,"field":"sms","text":"epetine eklediğin "}
+
+event: content.delta
+data: {"attempt":3,"field":"sms","text":"ürünler hâlâ seni "}
+
+event: content.delta
+data: {"attempt":3,"field":"sms","text":"bekliyor! Yalnızca"}
+
+event: content.delta
+data: {"attempt":3,"field":"sms","text":" bugün geçerli %20"}
+
+event: content.delta
+data: {"attempt":3,"field":"sms","text":" indirim fırsatını"}
+
+event: content.delta
+data: {"attempt":3,"field":"sms","text":" kaçırma, siparişi"}
+
+event: content.delta
+data: {"attempt":3,"field":"sms","text":"ni şimdi tamamla v"}
+
+event: content.delta
+data: {"attempt":3,"field":"sms","text":"e kargoyu bedavaya"}
+
+event: content.delta
+data: {"attempt":3,"field":"sms","text":" getir."}
+
+event: content.delta
+data: {"attempt":3,"field":"email_subject","text":"{{first_name|Merha"}
+
+event: content.delta
+data: {"attempt":3,"field":"email_subject","text":"ba}}, sepetin için"}
+
+event: content.delta
+data: {"attempt":3,"field":"email_subject","text":" %20 indirim seni "}
+
+event: content.delta
+data: {"attempt":3,"field":"email_subject","text":"bekliyor"}
+
+event: content.delta
+data: {"attempt":3,"field":"email_body","text":"Merhaba {{first_na"}
+
+event: content.delta
+data: {"attempt":3,"field":"email_body","text":"me|değerli müşteri"}
+
+event: content.delta
+data: {"attempt":3,"field":"email_body","text":"miz}},\n\nSepetine e"}
+
+event: content.delta
+data: {"attempt":3,"field":"email_body","text":"klediğin ürünler h"}
+
+event: content.delta
+data: {"attempt":3,"field":"email_body","text":"âlâ seni bekliyor."}
+
+event: content.delta
+data: {"attempt":3,"field":"email_body","text":" Bugüne özel %20 i"}
+
+event: content.delta
+data: {"attempt":3,"field":"email_body","text":"ndirimle siparişin"}
+
+event: content.delta
+data: {"attempt":3,"field":"email_body","text":"i tamamlayabilirsi"}
+
+event: content.delta
+data: {"attempt":3,"field":"email_body","text":"n.\n\nİndirim ödeme "}
+
+event: content.delta
+data: {"attempt":3,"field":"email_body","text":"adımında otomatik "}
+
+event: content.delta
+data: {"attempt":3,"field":"email_body","text":"olarak uygulanır.\n"}
+
+event: content.delta
+data: {"attempt":3,"field":"email_body","text":"\nSevgiler,\nMağaza "}
+
+event: content.delta
+data: {"attempt":3,"field":"email_body","text":"ekibi"}
+
+event: content.error
+data: {"code":"generation_failed","message":"the copy was still invalid after 2 repair attempts; edit it below","fields":[{"path":"sms","code":"too_long","message":"sms is 172 characters after worst-case rendering; the limit is 160"}],"attempts":3,"last_output":{"sms":"{{first_name|Değerli müşterimiz}}, sepetine eklediğin ürünler hâlâ seni bekliyor! Yalnızca bugün geçerli %20 indirim fırsatını kaçırma, siparişini şimdi tamamla ve kargoyu bedavaya getir.","email_subject":"{{first_name|Merhaba}}, sepetin için %20 indirim seni bekliyor","email_body":"Merhaba {{first_name|değerli müşterimiz}},\n\nSepetine eklediğin ürünler hâlâ seni bekliyor. Bugüne özel %20 indirimle siparişini tamamlayabilirsin.\n\nİndirim ödeme adımında otomatik olarak uygulanır.\n\nSevgiler,\nMağaza ekibi"}}
+

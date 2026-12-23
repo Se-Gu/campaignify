@@ -1,0 +1,18 @@
+event: progress
+data: {"campaign_id":"7c9e6679-7425-40de-944b-e07fc1f90ae7","status":"sending","channels":[{"channel":"sms","total":251,"queued":251,"sending":0,"retrying":0,"sent":0,"failed":0,"dropped":0,"sent_last_5s":0},{"channel":"email","total":289,"queued":289,"sending":0,"retrying":0,"sent":0,"failed":0,"dropped":0,"sent_last_5s":0}],"recent_errors":[],"at":"2026-12-23T09:05:00Z"}
+
+event: progress
+data: {"campaign_id":"7c9e6679-7425-40de-944b-e07fc1f90ae7","status":"sending","channels":[{"channel":"sms","total":251,"queued":155,"sending":4,"retrying":1,"sent":91,"failed":0,"dropped":0,"sent_last_5s":91},{"channel":"email","total":289,"queued":196,"sending":3,"retrying":0,"sent":90,"failed":0,"dropped":0,"sent_last_5s":90}],"recent_errors":[{"message_id":"0b6f1c2e-8f0a-4c43-9d5e-3a1b2c3d4e5f","channel":"sms","status":"retrying","error":"provider returned 503","http_status":503,"at":"2026-12-23T09:05:02Z"}],"at":"2026-12-23T09:05:01Z"}
+
+event: progress
+data: {"campaign_id":"7c9e6679-7425-40de-944b-e07fc1f90ae7","status":"sending","channels":[{"channel":"sms","total":251,"queued":60,"sending":3,"retrying":1,"sent":187,"failed":0,"dropped":0,"sent_last_5s":187},{"channel":"email","total":289,"queued":100,"sending":4,"retrying":0,"sent":185,"failed":0,"dropped":0,"sent_last_5s":185}],"recent_errors":[{"message_id":"0b6f1c2e-8f0a-4c43-9d5e-3a1b2c3d4e5f","channel":"sms","status":"retrying","error":"provider returned 503","http_status":503,"at":"2026-12-23T09:05:02Z"}],"at":"2026-12-23T09:05:02Z"}
+
+event: progress
+data: {"campaign_id":"7c9e6679-7425-40de-944b-e07fc1f90ae7","status":"sending","channels":[{"channel":"sms","total":251,"queued":0,"sending":0,"retrying":1,"sent":250,"failed":0,"dropped":0,"sent_last_5s":2},{"channel":"email","total":289,"queued":0,"sending":0,"retrying":0,"sent":288,"failed":0,"dropped":1,"sent_last_5s":0}],"recent_errors":[{"message_id":"5e4d3c2b-1a09-4f8e-8d7c-6b5a4f3e2d1c","channel":"email","status":"dropped","error":"consent_revoked","http_status":null,"at":"2026-12-23T09:05:20Z"},{"message_id":"0b6f1c2e-8f0a-4c43-9d5e-3a1b2c3d4e5f","channel":"sms","status":"retrying","error":"provider returned 503","http_status":503,"at":"2026-12-23T09:05:02Z"}],"at":"2026-12-23T09:05:21Z"}
+
+event: progress
+data: {"campaign_id":"7c9e6679-7425-40de-944b-e07fc1f90ae7","status":"completed","channels":[{"channel":"sms","total":251,"queued":0,"sending":0,"retrying":0,"sent":250,"failed":1,"dropped":0,"sent_last_5s":0},{"channel":"email","total":289,"queued":0,"sending":0,"retrying":0,"sent":288,"failed":0,"dropped":1,"sent_last_5s":0}],"recent_errors":[{"message_id":"0b6f1c2e-8f0a-4c43-9d5e-3a1b2c3d4e5f","channel":"sms","status":"failed","error":"attempts used up; the last attempt timed out after the request was sent, so the provider may have accepted it","http_status":null,"at":"2026-12-23T09:05:31Z"},{"message_id":"5e4d3c2b-1a09-4f8e-8d7c-6b5a4f3e2d1c","channel":"email","status":"dropped","error":"consent_revoked","http_status":null,"at":"2026-12-23T09:05:20Z"},{"message_id":"0b6f1c2e-8f0a-4c43-9d5e-3a1b2c3d4e5f","channel":"sms","status":"retrying","error":"provider returned 503","http_status":503,"at":"2026-12-23T09:05:02Z"}],"at":"2026-12-23T09:05:31Z"}
+
+event: progress.end
+data: {}
+

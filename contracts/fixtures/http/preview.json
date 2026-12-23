@@ -1,0 +1,74 @@
+{
+  "samples": [
+    {
+      "user_id": 17,
+      "name": "Ayşe Yılmaz",
+      "city": "İstanbul",
+      "sms": {
+        "text": "Ayşe, sepetindeki ürünler seni bekliyor! Bugüne özel %20 indirimle siparişini tamamla.",
+        "length": 86,
+        "encoding": "ucs2",
+        "parts": 2
+      },
+      "email": {
+        "subject": "Ayşe, sepetin için %20 indirim seni bekliyor",
+        "subject_length": 44,
+        "body": "Merhaba Ayşe,\n\nSepetine eklediğin ürünler hâlâ seni bekliyor. Bugüne özel %20 indirimle siparişini tamamlayabilirsin.\n\nİndirim ödeme adımında otomatik olarak uygulanır.\n\nSevgiler,\nMağaza ekibi",
+        "html": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Ayşe, sepetin için %20 indirim seni bekliyor</title></head><body><p>Merhaba Ayşe,</p><p>Sepetine eklediğin ürünler hâlâ seni bekliyor. Bugüne özel %20 indirimle siparişini tamamlayabilirsin.</p><p>İndirim ödeme adımında otomatik olarak uygulanır.</p><p>Sevgiler,<br>Mağaza ekibi</p></body></html>"
+      }
+    },
+    {
+      "user_id": 42,
+      "name": "Mehmet Kaya",
+      "city": "İstanbul",
+      "sms": {
+        "text": "Mehmet, sepetindeki ürünler seni bekliyor! Bugüne özel %20 indirimle siparişini tamamla.",
+        "length": 88,
+        "encoding": "ucs2",
+        "parts": 2
+      },
+      "email": null
+    },
+    {
+      "user_id": 108,
+      "name": "Elif Demir",
+      "city": "İstanbul",
+      "sms": null,
+      "email": {
+        "subject": "Elif, sepetin için %20 indirim seni bekliyor",
+        "subject_length": 44,
+        "body": "Merhaba Elif,\n\nSepetine eklediğin ürünler hâlâ seni bekliyor. Bugüne özel %20 indirimle siparişini tamamlayabilirsin.\n\nİndirim ödeme adımında otomatik olarak uygulanır.\n\nSevgiler,\nMağaza ekibi",
+        "html": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Elif, sepetin için %20 indirim seni bekliyor</title></head><body><p>Merhaba Elif,</p><p>Sepetine eklediğin ürünler hâlâ seni bekliyor. Bugüne özel %20 indirimle siparişini tamamlayabilirsin.</p><p>İndirim ödeme adımında otomatik olarak uygulanır.</p><p>Sevgiler,<br>Mağaza ekibi</p></body></html>"
+      }
+    }
+  ],
+  "measurement": {
+    "sms": {
+      "field": "sms",
+      "length": 115,
+      "worst_case": 100,
+      "limit": 160
+    },
+    "email_subject": {
+      "field": "email_subject",
+      "length": 62,
+      "worst_case": 51,
+      "limit": 80
+    },
+    "email_body": {
+      "field": "email_body",
+      "length": 221,
+      "worst_case": 206,
+      "limit": 2000
+    },
+    "sms_info": {
+      "encoding": "ucs2",
+      "units": 100,
+      "parts": 2,
+      "non_gsm": [
+        "ğ",
+        "ş"
+      ]
+    }
+  }
+}

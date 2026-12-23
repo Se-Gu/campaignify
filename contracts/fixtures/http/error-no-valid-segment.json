@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "no_valid_segment",
+    "message": "generate or save a valid segment before generating copy"
+  }
+}

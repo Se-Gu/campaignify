@@ -1,0 +1,31 @@
+{
+  "campaigns": [
+    {
+      "id": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+      "brief": "İstanbul'da son 30 günde sepete ürün ekleyip satın almayan kullanıcılara %20 indirim kampanyası hazırla.",
+      "segment_name": "İstanbul sepeti terk edenler",
+      "status": "sending",
+      "created_at": "2026-12-23T09:00:00Z",
+      "approved_at": "2026-12-23T09:05:00Z",
+      "completed_at": null
+    },
+    {
+      "id": "3f2b8a10-5c4d-4e6f-8a9b-0c1d2e3f4a5b",
+      "brief": "Ankara'daki kadın kullanıcılara yeni sezon duyurusu.",
+      "segment_name": "",
+      "status": "draft",
+      "created_at": "2026-12-22T16:20:00Z",
+      "approved_at": null,
+      "completed_at": null
+    },
+    {
+      "id": "9d8c7b6a-5f4e-4d3c-2b1a-0f9e8d7c6b5a",
+      "brief": "Remind English-speaking users in London who viewed a product this week.",
+      "segment_name": "London product viewers",
+      "status": "completed",
+      "created_at": "2026-12-21T11:00:00Z",
+      "approved_at": "2026-12-21T11:04:00Z",
+      "completed_at": "2026-12-21T11:04:31Z"
+    }
+  ]
+}

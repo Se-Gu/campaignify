@@ -1,0 +1,78 @@
+{
+  "routes": [
+    {
+      "method": "GET",
+      "path": "/api/segment-schema",
+      "status": 200,
+      "json": "http/segment-schema.json"
+    },
+    {
+      "method": "GET",
+      "path": "/api/campaigns",
+      "status": 200,
+      "json": "http/campaign-list.json"
+    },
+    {
+      "method": "POST",
+      "path": "/api/campaigns",
+      "status": 201,
+      "json": "http/campaign-draft.json"
+    },
+    {
+      "method": "POST",
+      "path": "/api/campaigns/:id/segment/generate",
+      "status": 200,
+      "json": "http/campaign-segment.json"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/campaigns/:id/segment",
+      "status": 200,
+      "json": "http/campaign-stale.json"
+    },
+    {
+      "method": "POST",
+      "path": "/api/campaigns/:id/content/generate",
+      "status": 200,
+      "sse": "sse/content-generate.sse",
+      "event_delay_ms": 40
+    },
+    {
+      "method": "PUT",
+      "path": "/api/campaigns/:id/content",
+      "status": 200,
+      "json": "http/campaign-ready.json"
+    },
+    {
+      "method": "GET",
+      "path": "/api/campaigns/:id/preview",
+      "status": 200,
+      "json": "http/preview.json"
+    },
+    {
+      "method": "POST",
+      "path": "/api/campaigns/:id/approve",
+      "status": 200,
+      "json": "http/approve.json"
+    },
+    {
+      "method": "GET",
+      "path": "/api/campaigns/:id/progress",
+      "status": 200,
+      "sse": "sse/progress.sse",
+      "event_delay_ms": 600
+    },
+    {
+      "method": "GET",
+      "path": "/api/campaigns/:id",
+      "status": 200,
+      "json": "http/campaign-ready.json"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/users/:id/consent",
+      "status": 200,
+      "json": "http/consent.json"
+    }
+  ]
+}

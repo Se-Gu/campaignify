@@ -1,0 +1,231 @@
+{
+  "limits": {
+    "max_groups": 3,
+    "max_conditions_per_group": 10,
+    "max_values": 20,
+    "min_days": 1,
+    "max_days": 365,
+    "min_count": 0,
+    "max_count": 1000,
+    "max_segment_name_length": 80
+  },
+  "logic": [
+    {
+      "value": "and",
+      "label": "all of"
+    },
+    {
+      "value": "or",
+      "label": "any of"
+    }
+  ],
+  "condition_types": [
+    {
+      "value": "attribute_text",
+      "label": "Attribute"
+    },
+    {
+      "value": "attribute_number",
+      "label": "Number attribute"
+    },
+    {
+      "value": "event",
+      "label": "Event count"
+    }
+  ],
+  "attributes": [
+    {
+      "name": "city",
+      "label": "City",
+      "type": "attribute_text",
+      "values": [
+        {
+          "value": "İstanbul",
+          "label": "İstanbul"
+        },
+        {
+          "value": "Ankara",
+          "label": "Ankara"
+        },
+        {
+          "value": "İzmir",
+          "label": "İzmir"
+        },
+        {
+          "value": "Bursa",
+          "label": "Bursa"
+        },
+        {
+          "value": "Antalya",
+          "label": "Antalya"
+        },
+        {
+          "value": "Adana",
+          "label": "Adana"
+        },
+        {
+          "value": "Konya",
+          "label": "Konya"
+        },
+        {
+          "value": "Gaziantep",
+          "label": "Gaziantep"
+        },
+        {
+          "value": "Kayseri",
+          "label": "Kayseri"
+        },
+        {
+          "value": "Eskişehir",
+          "label": "Eskişehir"
+        },
+        {
+          "value": "Trabzon",
+          "label": "Trabzon"
+        },
+        {
+          "value": "Samsun",
+          "label": "Samsun"
+        },
+        {
+          "value": "Mersin",
+          "label": "Mersin"
+        },
+        {
+          "value": "Diyarbakır",
+          "label": "Diyarbakır"
+        },
+        {
+          "value": "Denizli",
+          "label": "Denizli"
+        },
+        {
+          "value": "Berlin",
+          "label": "Berlin"
+        },
+        {
+          "value": "Amsterdam",
+          "label": "Amsterdam"
+        },
+        {
+          "value": "London",
+          "label": "London"
+        }
+      ]
+    },
+    {
+      "name": "country",
+      "label": "Country",
+      "type": "attribute_text",
+      "values": [
+        {
+          "value": "TR",
+          "label": "Türkiye"
+        },
+        {
+          "value": "DE",
+          "label": "Germany"
+        },
+        {
+          "value": "NL",
+          "label": "Netherlands"
+        },
+        {
+          "value": "GB",
+          "label": "United Kingdom"
+        }
+      ]
+    },
+    {
+      "name": "language",
+      "label": "Language",
+      "type": "attribute_text",
+      "values": [
+        {
+          "value": "tr",
+          "label": "Turkish"
+        },
+        {
+          "value": "en",
+          "label": "English"
+        }
+      ]
+    },
+    {
+      "name": "gender",
+      "label": "Gender",
+      "type": "attribute_text",
+      "values": [
+        {
+          "value": "female",
+          "label": "Female"
+        },
+        {
+          "value": "male",
+          "label": "Male"
+        },
+        {
+          "value": "other",
+          "label": "Other"
+        }
+      ]
+    },
+    {
+      "name": "age",
+      "label": "Age",
+      "type": "attribute_number",
+      "min": 0,
+      "max": 120
+    }
+  ],
+  "events": [
+    {
+      "name": "item_added_to_cart",
+      "label": "Added to cart"
+    },
+    {
+      "name": "purchase",
+      "label": "Purchased"
+    },
+    {
+      "name": "product_detail_page_view",
+      "label": "Viewed a product"
+    }
+  ],
+  "text_operators": [
+    {
+      "value": "is",
+      "label": "is one of"
+    },
+    {
+      "value": "is_not",
+      "label": "is none of"
+    }
+  ],
+  "compare_operators": [
+    {
+      "value": "eq",
+      "label": "exactly"
+    },
+    {
+      "value": "neq",
+      "label": "not exactly"
+    },
+    {
+      "value": "gt",
+      "label": "more than"
+    },
+    {
+      "value": "gte",
+      "label": "at least"
+    },
+    {
+      "value": "lt",
+      "label": "fewer than"
+    },
+    {
+      "value": "lte",
+      "label": "at most"
+    }
+  ]
+}

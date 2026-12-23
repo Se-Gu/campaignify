@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "not_editable",
+    "message": "the campaign was approved and can no longer change"
+  }
+}
