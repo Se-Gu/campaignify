@@ -9,6 +9,7 @@ import SegmentCard from '../composer/SegmentCard.vue'
 import { useComposer } from '../composer/store.ts'
 import { useSegmentSchema } from '../composer/segmentSchema.ts'
 import { TESTIDS } from '../testids.ts'
+import ConfirmDialog from '../ui/ConfirmDialog.vue'
 import ErrorNotice from '../ui/ErrorNotice.vue'
 
 const props = defineProps<{ id?: string }>()
@@ -146,8 +147,13 @@ async function saveContent(content: Content) {
 }
 
 // Writing new copy replaces what the marketer typed, so ask first.
+const confirmRewrite = ref(false)
 function generateCopy() {
-  if (copyDirty.value && !window.confirm('Writing new copy discards your unsaved edits. Continue?')) return
+  if (copyDirty.value) confirmRewrite.value = true
+  else void composer.runContent()
+}
+function rewriteCopy() {
+  confirmRewrite.value = false
   void composer.runContent()
 }
 
@@ -322,6 +328,16 @@ function reload() {
             </div>
           </template>
         </section>
+
+        <ConfirmDialog
+          :open="confirmRewrite"
+          title="Write new copy?"
+          message="Writing new copy replaces the SMS and email text and discards your unsaved edits."
+          confirm-label="Discard edits and write new copy"
+          cancel-label="Keep my edits"
+          @confirm="rewriteCopy"
+          @cancel="confirmRewrite = false"
+        />
       </template>
     </template>
   </section>

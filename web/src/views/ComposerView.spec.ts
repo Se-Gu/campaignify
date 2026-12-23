@@ -181,6 +181,29 @@ describe('approve', () => {
   })
 })
 
+describe('writing new copy over unsaved edits', () => {
+  it('asks in the page; keeping the edits sends nothing and leaves the text alone', async () => {
+    const calls = installFetch()
+    const { w } = await mountComposer()
+    await w.find(sel(TESTIDS.copySms)).setValue('my own words')
+    await w.find(sel(TESTIDS.copyRegenerate)).trigger('click')
+
+    expect(w.find('[role="alertdialog"]').exists()).toBe(true)
+    await w.get('[data-action="keep"]').trigger('click')
+    await flushPromises()
+    expect(w.find('[role="alertdialog"]').exists()).toBe(false)
+    expect(count(calls, 'POST', '/content')).toBe(0)
+    expect((w.get(sel(TESTIDS.copySms)).element as HTMLTextAreaElement).value).toBe('my own words')
+  })
+
+  it('without unsaved edits there is no question', async () => {
+    installFetch()
+    const { w } = await mountComposer()
+    await w.find(sel(TESTIDS.copyRegenerate)).trigger('click')
+    expect(w.find('[role="alertdialog"]').exists()).toBe(false)
+  })
+})
+
 describe('the group builder', () => {
   const rule = ready.segment!.rule
 

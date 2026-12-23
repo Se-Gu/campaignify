@@ -8,10 +8,11 @@
 // owns the draft and its own checks; this card only embeds it through its
 // contract (components/segment-builder/contract.ts): the parent sends the
 // PUT, and passes `saving` and the 422 field errors back.
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import type { ChannelCounts, ErrorBody, Rule, SegmentResponse, SegmentSchema } from '../api/types.ts'
 import SegmentBuilder from '../components/segment-builder/SegmentBuilder.vue'
 import { TESTIDS } from '../testids.ts'
+import ConfirmDialog from '../ui/ConfirmDialog.vue'
 import ErrorNotice from '../ui/ErrorNotice.vue'
 import { conditionSentence, describeRule } from './ruleView.ts'
 
@@ -46,12 +47,17 @@ const emit = defineEmits<{
 
 // The builder reports unsaved changes; closing it then asks first.
 const builderDirty = ref(false)
+const card = ref<HTMLElement | null>(null)
 watch(
   () => props.editing,
-  (open) => {
+  async (open) => {
     if (!open) {
+      confirmDiscard.value = false
       builderDirty.value = false
       emit('dirty', false)
+      // The builder's buttons are gone: keep keyboard focus on the card.
+      await nextTick()
+      card.value?.querySelector<HTMLElement>('[data-action="edit-segment"]')?.focus()
     }
   },
 )
@@ -59,8 +65,14 @@ function onDirty(d: boolean) {
   builderDirty.value = d
   emit('dirty', d)
 }
+// Closing a dirty builder asks first, in the page (an accessible dialog).
+const confirmDiscard = ref(false)
 function onCancel() {
-  if (builderDirty.value && !window.confirm('Discard your unsaved changes to the audience?')) return
+  if (builderDirty.value) confirmDiscard.value = true
+  else emit('cancelEdit')
+}
+function discardEdits() {
+  confirmDiscard.value = false
   emit('cancelEdit')
 }
 
@@ -104,6 +116,7 @@ const canRetry = computed(() => props.editable && props.error?.code !== 'not_edi
 
 <template>
   <section
+    ref="card"
     class="card"
     :data-testid="TESTIDS.segmentCard"
     aria-labelledby="segment-heading"
@@ -279,6 +292,15 @@ const canRetry = computed(() => props.editable && props.error?.code !== 'not_edi
     <p v-else-if="!loading && !error" class="muted empty">
       No audience yet.<template v-if="editable"> Generate one from the brief.</template>
     </p>
+
+    <ConfirmDialog
+      :open="confirmDiscard"
+      title="Discard your changes?"
+      message="Your unsaved changes to the audience will be lost. The saved audience stays as it is."
+      confirm-label="Discard changes"
+      @confirm="discardEdits"
+      @cancel="confirmDiscard = false"
+    />
   </section>
 </template>
 
