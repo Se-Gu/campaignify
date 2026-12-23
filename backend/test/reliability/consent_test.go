@@ -1,6 +1,7 @@
 package reliability
 
 import (
+	"context"
 	"net/http"
 	"testing"
 	"time"
@@ -99,7 +100,11 @@ func TestConsentRevokedAfterEnqueueIsDroppedAndNeverReachesProvider(t *testing.T
 // request for a revoked message after that moment is a consent breach.
 func TestConsentRevokedWhileRetryingIsDropped(t *testing.T) {
 	cfg := fastConfig()
-	cfg.MaxAttempts = 20 // the gate is closed for several retries
+	// The gate stays closed for several retries: enough attempts, and a
+	// backoff slow enough that they do not run out while the test waits.
+	cfg.MaxAttempts = 50
+	cfg.BackoffBase = 200 * time.Millisecond
+	cfg.BackoffCap = time.Second
 	e := newEnv(t, providerapi.FaultConfig{Seed: 7, LatencyMS: 2, RateCeiling: 100}, cfg)
 	e.prov.setBehaviour(func(arrival) action {
 		return action{kind: respond, status: http.StatusInternalServerError}
@@ -111,8 +116,19 @@ func TestConsentRevokedWhileRetryingIsDropped(t *testing.T) {
 	e.enqueue(camp, channel.SMS, 1, consentUsers)
 	e.enqueue(camp, channel.Email, 1, consentUsers)
 
-	waitFor(t, 60*time.Second, "every message to be retrying after a 500", func() bool {
-		return e.countStatus(camp, "retrying") == 2*consentUsers
+	// Every message has had at least one 500 (a second attempt starts only
+	// after the first failed) and none is final. They are not
+	// all "retrying" at one instant: under the rate limit some always wait for
+	// a token in "sending" (found at Gate 5). Consent is re-checked after the
+	// token, so those are covered too.
+	waitFor(t, 60*time.Second, "every message to have failed at least once", func() bool {
+		var n int
+		if err := e.pool.QueryRow(context.Background(),
+			`SELECT count(*) FROM messages WHERE campaign_id = $1 AND attempts >= 2
+			   AND status IN ('sending', 'retrying')`, camp).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n == 2*consentUsers
 	})
 	e.revokeConsent()
 	revokedAt := time.Now()
