@@ -148,6 +148,12 @@ services:
     healthcheck:
       <<: *healthcheck
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/healthz"]
+    # Chromium's HSTS preload list covers the single-label host "web" (as a
+    # TLD), so http://web/ is rewritten to https://web/ and refused. The e2e
+    # browser uses this alias, which cannot be a TLD.
+    networks:
+      default:
+        aliases: [campaignify-web]
 
   # --- Playwright, official image; its version must equal @playwright/test in web/package.json ---
   e2e:
@@ -162,7 +168,7 @@ services:
       - npm:/cache/npm
     environment:
       <<: *node-env
-      E2E_BASE_URL: http://web
+      E2E_BASE_URL: http://campaignify-web
       PW_OUTPUT_DIR: /tmp/playwright-results
       CI: "1"
     command: ["sh", "-c", "npm ci && npx playwright test"]
