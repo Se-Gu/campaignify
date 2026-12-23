@@ -42,11 +42,35 @@ Tests and reviews done only by AI do not replace the human's own verification.
   so.
 - Mask secrets and personal data, and change nothing else. Do not summarise,
   reorder or delete conversation content.
-- The raw `.jsonl` contains the system prompt and every loaded instruction file,
-  including CLAUDE.md files from parent directories. These hold private context
-  from outside this project. Mask them with a scripted, reviewable step: a list
-  of terms and their replacements. Then grep the output to confirm nothing is
-  left.
+
+## Isolation is a red line
+
+Nothing from the author's other projects, work or accounts may reach this repo
+or its session records.
+
+- Run Claude Code for this repo only in the isolated setup:
+  - `scripts/claude-isolated.sh`, which runs a preflight and refuses to start
+    when isolation is missing;
+  - or VS Code opened on this folder alone, whose local, gitignored
+    `.vscode/settings.json` sets the same environment.
+- Never read, list or search outside this repository, except:
+  - the transcript directory;
+  - the private term list.
+
+  Tool output lands in the transcript, so anything that reads those prints
+  counts, shapes and locations only, never values. `sessions.py` covers the
+  routine cases.
+- Project files stay in this repository. Do not sync, upload or copy them to
+  cloud drives, document tools or any other workspace.
+- Never quote private context in commands or messages, not even to check for it.
+  Checks go through `sessions.py`, which reads the private term list itself and
+  prints no matched values.
+- Session files reach `ai-sessions/` only through
+  `python3 -I scripts/sessions/sessions.py export`, never by copying by hand.
+- `python3 -I scripts/sessions/sessions.py audit --src <transcript dir>` shows
+  what a raw transcript carries.
+- The pre-commit hook (`git config core.hooksPath .githooks`) blocks private
+  content. Never bypass it with `--no-verify`.
 - If a session cannot be shared, explain why in `ai-sessions/README.md`.
 - Changes made after the last recorded session also need a record, so copying
   the final sessions is the last step before submission.

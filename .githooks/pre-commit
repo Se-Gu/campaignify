@@ -1,0 +1,5 @@
+#!/bin/sh
+# Blocks any commit whose staged content contains a private term, a secret, or
+# unredacted session context. Enabled with: git config core.hooksPath .githooks
+# The term list lives outside the repo; see scripts/sessions/sessions.py.
+exec python3 -I "$(git rev-parse --show-toplevel)/scripts/sessions/sessions.py" check --staged
