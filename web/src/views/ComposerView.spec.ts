@@ -2,7 +2,7 @@
 // client over a fake `fetch` that answers from the frozen API fixtures. It
 // proves what the user can do and what the browser actually sends.
 
-import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createMemoryHistory } from 'vue-router'
 import { readFixture, segmentSchemaFixture } from '../__tests__/fixtures.ts'
@@ -79,6 +79,10 @@ async function mountComposer(): Promise<{ w: VueWrapper; router: ReturnType<type
   await flushPromises()
   return { w, router }
 }
+
+// Every mounted view watches the shared store; unmount them so one test's
+// view does not react to the next test's campaign.
+enableAutoUnmount(afterEach)
 
 beforeEach(() => useComposer().reset())
 afterEach(() => {
