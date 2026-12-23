@@ -34,8 +34,9 @@
   - each runs in its own git worktree (`isolation: worktree`);
   - all agents of a wave are spawned in one message;
   - **agents only write code.** They run no tests and no downloads (images,
-    modules, packages). The one exception is `make check`, an offline compile
-    and type-check that takes seconds. The main session does everything else:
+    modules, packages). The exceptions are `make check`, an offline compile
+    and type-check that takes seconds, and `make doc`, offline Go docs for
+    the pinned dependencies. The main session does everything else:
     downloads as background tasks, tests at the gate. Waiting on agents that
     test and download stalled Wave 0 for over 20 minutes.
 
@@ -97,10 +98,17 @@ Every agent follows all of these.
    - The gate merges with `git merge --no-ff`.
 6. **Agents write code and tests; the main session runs them.**
    - Agents write the tests their card requires, but never run them.
-   - The only command an agent runs is `make check`: `go build` and `go vet`
-     (which type-checks the tests too) with `GOPROXY=off`, and the web
-     type-check with `npm ci --offline`. No databases, no tests, no downloads.
-     Nothing else: no other `make` target, `docker`, `go` or `npm` command.
+   - The only commands an agent runs are `make check` (`gofmt`, `go build`,
+     a build of every pinned dependency, and `go vet`, which type-checks the
+     tests too, all with `GOPROXY=off`; then the web type-check with
+     `npm ci --offline`) and `make doc Q='<package> [symbol]'` (offline
+     `go doc` for a pinned dependency, such as the Anthropic SDK). No
+     databases, no tests, no downloads. Nothing else: no other `make` target,
+     `docker`, `go` or `npm` command, and no reading outside the repository
+     (the module cache included: use `make doc`).
+   - The main session keeps the shared caches complete before a wave
+     (`go mod download` into the module cache volume), so both commands work
+     offline.
    - The main session pre-pulls images and dependencies as background tasks,
      and runs each branch's tests at the gate (`make test-go PKG=…`,
      `make test-web`, then the full `make test` on `main`).
@@ -132,9 +140,10 @@ The main session starts each agent with this brief, filled in from its card:
 > - you need to touch a path you don't own;
 > - the code and `docs/architecture.md` disagree.
 >
-> Only write code and tests. The one command you may run is `make check`
-> (offline compile and type-check, a few seconds); run it before each commit
-> and fix what it reports. Do not run tests, any other `make` target, Docker,
+> Only write code and tests. The commands you may run are `make check`
+> (offline compile and type-check, a few seconds; run it before each commit
+> and fix what it reports) and `make doc Q='<package> [symbol]'` (offline Go
+> docs for a pinned dependency). Do not run tests, any other `make` target, Docker,
 > `go`, `npm` or any download; the main session runs the tests at the gate.
 > Nothing executes your code before the gate, so read it carefully. Make small
 > commits whose messages say why.
@@ -437,7 +446,8 @@ Every-gate steps, plus:
 - check that the agents' transcripts from the worktrees are where
   `sessions.py export` finds them.
 
-**Found at Gate 1 and carried into later cards:**
+**Found at Gate 1 and carried into later cards** (the Wave 2 items are now
+written into the cards themselves):
 
 - `W2-segment` (and the content decoder in `W3-content`): strict decoding
   must match JSON field names exactly; `encoding/json` matches them
@@ -466,8 +476,10 @@ requests so the duplicate oracle counts only one message under two keys.
   - D8, D12;
   - rules: llm-integration, testing-and-verification.
 - **Builds:**
-  - strict decoding that rejects unknown fields, plus every semantic check of
-    §7.2, each with a specific `FieldError`;
+  - strict decoding that rejects unknown fields and matches field names
+    exactly (`encoding/json` matches them case-insensitively, so
+    `"Segment_Name"` is accepted today; found at Gate 1), plus every semantic
+    check of §7.2, each with a specific `FieldError`;
   - the full compiler:
     - every condition type;
     - a whitelisted attribute-to-column map;
@@ -489,7 +501,10 @@ requests so the duplicate oracle counts only one message under two keys.
   - the segment endpoint returns counts, assumptions and unsupported items.
 - **Tests must include:**
   - every validation rule, positive and negative;
+  - a field name in the wrong case is rejected as `unknown_field`;
   - exact counts on a hand-built dataset in real Postgres;
+  - `campaign/real_engine_test.go` (approval with the real engine) keeps
+    passing;
   - a fuzz test showing that no rule value ever appears in the SQL text;
   - no rule can select a user without consent on that channel;
   - every option `Schema()` offers validates (the Wave 0 contract test
@@ -505,7 +520,9 @@ requests so the duplicate oracle counts only one message under two keys.
   - architecture §7.4–§7.6;
   - D10, D14;
   - rules: llm-integration;
-  - the Go SDK reference.
+  - the pinned SDK, `github.com/anthropics/anthropic-sdk-go/v2` v2.27.0,
+    through `make doc` (for example `MessageNewParams`, `OutputConfigParam`,
+    `ThinkingConfigParamUnion`, `StopReason`).
 - **Builds:**
   - **the Anthropic client's non-streaming call:**
     - structured output via `output_config.format`;
@@ -513,6 +530,19 @@ requests so the duplicate oracle counts only one message under two keys.
     - `max_tokens` and `refusal` turned into typed errors before parsing;
     - no assistant prefill;
     - the key never logged;
+    - **API facts for `claude-opus-5-5`** (the model ID still comes only from
+      `ANTHROPIC_MODEL`):
+      - `client.Messages.New` with `MessageNewParams{Model, MaxTokens,
+        System, Messages, OutputConfig{Format, Effort}, Thinking}`; the
+        format is a JSON schema from `segment.Engine.OutputSchema()`;
+      - thinking cannot be disabled on this model (a 400): send adaptive
+        thinking, and control depth with `OutputConfig.Effort` from
+        `ANTHROPIC_EFFORT`, set explicitly (the model's default is medium);
+      - no `temperature`/`top_p`/`top_k`, and no assistant prefill (both 400);
+      - check `StopReason` (`refusal`, `max_tokens`) before reading content;
+      - `Stream` stays unbuilt until Wave 3 and returns a clear error, so with
+        a key set the api starts and segments work, and copy generation fails
+        loudly rather than falling back to the mock;
   - **the mock:**
     - a deterministic keyword planner for Turkish and English briefs;
     - scriptable faults: invalid JSON, refusal, `max_tokens`, timeout;
@@ -526,8 +556,12 @@ requests so the duplicate oracle counts only one message under two keys.
     valid;
   - `refusal` and `max_tokens` are never parsed;
   - every attempt is recorded with its prompt version and model;
-  - the Anthropic client against a local server that replays hand-written
-    responses in the API's documented format, with no key.
+  - the Anthropic client against a local server (`httptest` plus the SDK's
+    base-URL option) that replays hand-written responses in the API's
+    documented format, with no key; the request it receives has the
+    configured model and effort, adaptive thinking and the output schema;
+  - with `ANTHROPIC_API_KEY` set, `llm.New` returns the Anthropic client
+    (today it refuses to start the api; found at Gate 1).
 
 ### W2-seed
 
@@ -541,10 +575,15 @@ requests so the duplicate oracle counts only one message under two keys.
   - a mix of consent: GDPR off, channel opt-outs, invalid addresses, and
     shared phones and emails;
   - events of all three types, spread over a year;
-  - idempotent re-runs.
+  - idempotent re-runs that keep the data's age: on a re-run, events are
+    shifted forward by the time since the first run, so the "last N days"
+    audience does not shrink on a long-lived volume (found at Gate 1). The
+    schema is frozen, so derive the first run's anchor from the seeded data.
 - **Tests must include:**
   - the same seed gives the same data (compared by hash);
   - a second run adds nothing;
+  - a re-run 48 hours later (fake clock) gives the same audience counts for
+    the sample rule;
   - the sample brief's audience is non-empty, and the consent rules exclude
     some users.
 
