@@ -82,12 +82,9 @@ services:
     # Two replicas, so the multi-worker guarantees run in the normal demo too (D15).
     deploy:
       replicas: 2
+    # No LLM variables: the worker never talks to the model (architecture §2).
     environment:
       <<: *backend-env
-      ANTHROPIC_API_KEY:
-      ANTHROPIC_MODEL:
-      ANTHROPIC_EFFORT:
-      LLM_PROVIDER:
     depends_on:
       setup:
         condition: service_completed_successfully
