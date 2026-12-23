@@ -107,7 +107,7 @@ const canRetry = computed(() => props.editable && props.error?.code !== 'not_edi
                 <template v-for="(c, ci) in g.conditions" :key="ci">
                   <span v-if="ci > 0" class="joiner">{{ ` ${g.joiner} ` }}</span>
                   <!-- One line on purpose: the spaces between the parts are the text's own. -->
-                  <span class="chip" :data-type="c.type" :title="conditionSentence(c)"><span class="chip-field">{{ c.field }}</span> <span class="chip-op">{{ c.operator }}</span> <strong class="chip-value">{{ c.value }}</strong><template v-if="c.window"> <span class="chip-window">{{ c.window }}</span></template></span>
+                  <span class="chip" :data-type="c.type" :title="conditionSentence(c)"><span class="chip-field">{{ c.field }}</span> <span class="chip-op">{{ c.operator }}</span> <strong class="chip-value">{{ c.value }}</strong><template v-if="c.window">{{ ' ' }}<span class="chip-window">{{ c.window }}</span></template></span>
                 </template>
               </div>
             </div>
