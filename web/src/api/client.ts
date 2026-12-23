@@ -13,6 +13,7 @@ import {
   type ContentResetEvent,
   type ErrorBody,
   type ErrorResponse,
+  type SegmentSchema,
 } from './types.ts'
 import { readSseStream } from './sse.ts'
 
@@ -105,6 +106,11 @@ export function createCampaign(brief: string): Promise<CampaignResponse> {
 
 export function generateSegment(id: string): Promise<CampaignResponse> {
   return requestJson(`${campaignPath(id)}/segment/generate`, { method: 'POST' })
+}
+
+/** What a segment rule may contain, with a label for every name (docs/api.md, Segment schema). */
+export function getSegmentSchema(signal?: AbortSignal): Promise<SegmentSchema> {
+  return requestJson('/segment-schema', { signal })
 }
 
 export function approveCampaign(id: string, version: number): Promise<ApproveResponse> {
