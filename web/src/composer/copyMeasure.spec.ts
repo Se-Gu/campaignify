@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import type { Content, Measurement } from '../api/types.ts'
 import { codePoints, measureContent, placeholderIssues, type PlaceholderLengths } from './copyMeasure.ts'
-import { counterView, encodingView, showChar } from './copyView.ts'
+import { COUNTER_EXPLANATION, counterView, encodingView, showChar } from './copyView.ts'
 
 interface Vector {
   name: string
@@ -78,10 +78,22 @@ describe('counterView', () => {
   const f = (length: number, worst: number, limit = 160) => ({ field: 'sms' as const, length, worst_case: worst, limit })
 
   it('shows the worst case against the limit and says when it is over', () => {
-    expect(counterView(f(154, 165))).toEqual({ main: '165 / 160', template: 'template 154', over: 'over by 5' })
+    expect(counterView(f(154, 165))).toEqual({ main: '165 / 160', template: 'as written 154', over: 'over by 5' })
   })
-  it('at the limit is not over, and a plain text shows no template note', () => {
+  it('at the limit is not over, and a plain text shows no "as written" note', () => {
     expect(counterView(f(160, 160))).toEqual({ main: '160 / 160', template: null, over: null })
+  })
+})
+
+describe('counter wording', () => {
+  it('says the limit is checked on the worst case, also when that is shorter than the text as written', () => {
+    expect(COUNTER_EXPLANATION).toMatch(/checked on the worst case/)
+    // A fallback longer than any real value: worst case 9 < written 20.
+    expect(counterView({ field: 'sms', length: 20, worst_case: 9, limit: 160 })).toEqual({
+      main: '9 / 160',
+      template: 'as written 20',
+      over: null,
+    })
   })
 })
 

@@ -15,7 +15,7 @@ import { TESTIDS } from '../testids.ts'
 import ErrorNotice from '../ui/ErrorNotice.vue'
 import { emptyText, type ContentStreamState, type ContentText } from './contentStream.ts'
 import { measureContent, parseTemplate, placeholderIssues, type PlaceholderLengths } from './copyMeasure.ts'
-import { counterView, encodingView } from './copyView.ts'
+import { COUNTER_EXPLANATION, counterView, encodingView } from './copyView.ts'
 
 const props = defineProps<{
   content: Content | null
@@ -48,6 +48,7 @@ const emit = defineEmits<{
   dirty: [dirty: boolean]
 }>()
 
+const counterHelpId = 'copy-counter-help'
 const FIELDS = ['sms', 'email_subject', 'email_body'] as const
 
 /**
@@ -167,6 +168,31 @@ const issues = computed(() => {
   return out
 })
 
+/** Words reached the screen during the last stream. */
+const streamedSomething = computed(() => {
+  const t = props.stream?.text
+  return t !== undefined && (t.sms !== '' || t.email_subject !== '' || t.email_body !== '')
+})
+/**
+ * What the marketer is looking at after a failure, said plainly: either the
+ * last attempt (a failed attempt is kept so it can be fixed by hand) or, when
+ * the connection broke, the last saved copy. Nothing from a failed stream is saved.
+ */
+const failureNote = computed(() => {
+  if (props.streaming || failure.value === null) return null
+  if (streamError.value !== null && hasText.value)
+    return 'The text below is the last attempt. It was not saved: edit it and save, or try again.'
+  if (streamError.value === null && streamedSomething.value)
+    return hasText.value
+      ? 'The stream was cut off, so nothing from that attempt was saved. The text below is the last saved copy.'
+      : 'The stream was cut off, so nothing from that attempt was saved.'
+  return null
+})
+const failureTitle = computed(() => {
+  if (streamError.value !== null) return 'Could not write valid copy'
+  return streamedSomething.value ? 'The copy stream was interrupted' : 'Could not write the copy'
+})
+
 /** Writing, but nothing has arrived yet in this attempt. */
 const waiting = computed(() => props.streaming && !hasText.value)
 /** A repair attempt has just been cleared and is being rewritten. */
@@ -229,19 +255,24 @@ const placeholder = computed(() => (repairing.value ? 'Rewriting…' : 'Waiting 
       v-if="failure && !streaming"
       :data-testid="TESTIDS.copyError"
       :error="failure"
-      title="Could not write valid copy"
+      :title="failureTitle"
       :retry-label="editable && hasSegment ? 'Try again' : undefined"
       @retry="$emit('generate')"
-    />
+    >
+      <span v-if="failureNote" data-role="failure-note">{{ failureNote }}</span>
+    </ErrorNotice>
 
     <template v-if="text && (hasText || streaming)">
+      <p :id="counterHelpId" class="muted note" data-role="counter-help">{{ COUNTER_EXPLANATION }}</p>
       <div class="field">
         <div class="field-head">
           <label for="copy-sms">SMS</label>
+          <span class="counter-wrap"
+            ><span class="counter-label">Worst case</span>
           <span class="counter tabular" :class="{ over: sms.over }" :data-testid="TESTIDS.copySmsCounter">
             {{ sms.main }}<template v-if="sms.template"><span class="muted">{{ ' · ' + sms.template }}</span></template
             ><template v-if="sms.over">{{ ' · ' + sms.over }}</template>
-          </span>
+          </span></span>
         </div>
         <textarea
           id="copy-sms"
@@ -249,7 +280,7 @@ const placeholder = computed(() => (repairing.value ? 'Rewriting…' : 'Waiting 
           :value="text.sms"
           :placeholder="waiting || (streaming && text.sms === '') ? placeholder : undefined"
           :aria-invalid="sms.over !== null || saveFields.byField.sms.length > 0"
-          aria-describedby="copy-sms-info"
+          :aria-describedby="`copy-sms-info ${counterHelpId}`"
           rows="3"
           :readonly="!canEdit"
           @input="onInput('sms', ($event.target as HTMLTextAreaElement).value)"
@@ -269,10 +300,12 @@ const placeholder = computed(() => (repairing.value ? 'Rewriting…' : 'Waiting 
       <div class="field">
         <div class="field-head">
           <label for="copy-subject">Email subject</label>
+          <span class="counter-wrap"
+            ><span class="counter-label">Worst case</span>
           <span class="counter tabular" :class="{ over: subject.over }" :data-testid="TESTIDS.copySubjectCounter">
             {{ subject.main }}<template v-if="subject.template"><span class="muted">{{ ' · ' + subject.template }}</span></template
             ><template v-if="subject.over">{{ ' · ' + subject.over }}</template>
-          </span>
+          </span></span>
         </div>
         <textarea
           id="copy-subject"
@@ -281,6 +314,7 @@ const placeholder = computed(() => (repairing.value ? 'Rewriting…' : 'Waiting 
           :placeholder="streaming && text.email_subject === '' ? placeholder : undefined"
           :aria-invalid="subject.over !== null || saveFields.byField.email_subject.length > 0"
           rows="1"
+          :aria-describedby="counterHelpId"
           :readonly="!canEdit"
           @input="onInput('email_subject', ($event.target as HTMLTextAreaElement).value)"
         />
@@ -290,9 +324,11 @@ const placeholder = computed(() => (repairing.value ? 'Rewriting…' : 'Waiting 
       <div class="field">
         <div class="field-head">
           <label for="copy-body">Email body</label>
+          <span class="counter-wrap"
+            ><span class="counter-label">Worst case</span>
           <span class="counter tabular" :class="{ over: body.over }">
             {{ body.main }}<template v-if="body.over">{{ ' · ' + body.over }}</template>
-          </span>
+          </span></span>
         </div>
         <textarea
           id="copy-body"
@@ -301,6 +337,7 @@ const placeholder = computed(() => (repairing.value ? 'Rewriting…' : 'Waiting 
           :placeholder="streaming && text.email_body === '' ? placeholder : undefined"
           :aria-invalid="body.over !== null || saveFields.byField.email_body.length > 0"
           rows="8"
+          :aria-describedby="counterHelpId"
           :readonly="!canEdit"
           @input="onInput('email_body', ($event.target as HTMLTextAreaElement).value)"
         />
@@ -360,8 +397,16 @@ const placeholder = computed(() => (repairing.value ? 'Rewriting…' : 'Waiting 
   margin: 0;
   font-size: 0.85rem;
 }
-.counter {
+.counter-wrap {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0 var(--space-2);
   font-size: 0.85rem;
+  color: var(--ink-soft);
+}
+.counter {
+  font-size: inherit;
   color: var(--ink-soft);
 }
 .counter.over {
@@ -388,8 +433,5 @@ const placeholder = computed(() => (repairing.value ? 'Rewriting…' : 'Waiting 
   margin: 0;
   font-size: 0.85rem;
   color: var(--danger);
-}
-textarea[aria-invalid='true'] {
-  border-color: var(--danger);
 }
 </style>

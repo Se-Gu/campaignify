@@ -90,7 +90,7 @@ describe('editing the copy', () => {
   it('updates the live counter from the draft, using the audience lengths', async () => {
     const w = mountCards(ready, { placeholderLengths: { first_name: 25 } })
     await w.find(sel(TESTIDS.copySms)).setValue('{{first_name}}')
-    expect(w.find(sel(TESTIDS.copySmsCounter)).text().replace(/\s+/g, ' ')).toBe('25 / 160 · template 14')
+    expect(w.find(sel(TESTIDS.copySmsCounter)).text().replace(/\s+/g, ' ')).toBe('25 / 160 · as written 14')
   })
 
   it('saves the whole edited copy, changing only the edited field', async () => {

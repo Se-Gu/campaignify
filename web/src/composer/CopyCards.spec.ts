@@ -104,7 +104,7 @@ describe('CopyCards while streaming', () => {
       { type: 'content.delta', data: { attempt: 1, field: 'sms', text: '{{first_name}}' } },
     ])
     const html = await render({ stream, streaming: true, placeholderLengths: { first_name: 25 } })
-    expect(testid(html, TESTIDS.copySmsCounter)).toBe('25 / 160 · template 14')
+    expect(testid(html, TESTIDS.copySmsCounter)).toBe('25 / 160 · as written 14')
   })
 
   it('shows the SMS encoding and parts', async () => {
@@ -142,6 +142,24 @@ describe('CopyCards errors and empty states', () => {
     expect(html).toContain('Could not write valid copy')
     // the SMS the server last saw was over the limit, and the counter says so
     expect(testid(html, TESTIDS.copySmsCounter)).toMatch(/over by \d+$/)
+  })
+
+  it('generation_failed says the text shown is the last attempt and was not saved', async () => {
+    const stream = fold(events('content-generate-error.sse'))
+    const html = await render({ stream, streaming: false })
+    expect(html).toContain('last attempt. It was not saved')
+  })
+
+  it('a connection cut after words appeared says nothing was saved and which text is shown', async () => {
+    const stream = fold([{ type: 'content.delta', data: { attempt: 1, field: 'sms', text: 'Half a sen' } }])
+    const html = await render({
+      stream,
+      streaming: false,
+      error: { code: 'model_unavailable', message: 'connection lost' },
+    })
+    expect(html).toContain('The copy stream was interrupted')
+    expect(html).toContain('nothing from that attempt was saved')
+    expect(html).not.toContain('Half a sen')
   })
 
   it('a dropped connection (no stream error) also offers a retry', async () => {
