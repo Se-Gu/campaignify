@@ -80,8 +80,10 @@ func checkCharacters(f Field, text string) validation.Errors {
 // urlPattern finds what reads as a link: anything with a scheme and "://",
 // an address starting with "www.", or a bare domain followed by a path
 // ("ornek.com/kampanya"). A bare domain with no path ("ornek.com") is
-// plain prose and is not matched.
-var urlPattern = regexp.MustCompile(`(?i)(?:[a-z][a-z0-9+.\-]*://|\bwww\.)\S*|\b(?:[a-z0-9\-]+\.)+[a-z]{2,}/\S*`)
+// plain prose and is not matched. Labels and the TLD may be any letters, so
+// an internationalised domain ("örnek.рф/promo") is a link too; there is no
+// \b before it because RE2's \b only knows ASCII word characters.
+var urlPattern = regexp.MustCompile(`(?i)(?:[a-z][a-z0-9+.\-]*://|\bwww\.)\S*|(?:[\p{L}\p{N}\-]+\.)+\p{L}{2,}/\S*`)
 
 // checkURLs rejects every URL whose host is not an allowlisted domain or
 // one of its subdomains. It looks at the template as typed and at the
