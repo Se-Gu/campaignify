@@ -19,9 +19,9 @@ const MockModel = "mock"
 const mockChunkRunes = 18
 
 // The segment output comes from the keyword planner (mock_segment.go). The
-// copy is still one fixed, valid output written for the case's sample brief
-// ("İstanbul'da son 30 günde sepete ürün ekleyip satın almayan kullanıcılara
-// %20 indirim"); templates in the brief's language come with Wave 3. Both
+// copy is one fixed, valid output per language (mock_content.go); the
+// Turkish one is written for the case's sample brief ("İstanbul'da son 30
+// günde sepete ürün ekleyip satın almayan kullanıcılara %20 indirim"). Both
 // are raw JSON text, so callers run their real decoding and validation.
 const (
 	mockContentJSON = `{"sms":"{{first_name|Değerli müşterimiz}}, sepetindeki ürünler seni bekliyor! Bugüne özel %20 indirimle siparişini tamamla.",` +
@@ -128,7 +128,7 @@ func (m *Mock) begin(req Request) (Step, error) {
 // defaultOutput is what the mock answers when nothing is scripted.
 func defaultOutput(req Request) string {
 	if req.Task == TaskContent {
-		return mockContentJSON
+		return planContent(briefOf(req))
 	}
 	return planSegment(briefOf(req))
 }
