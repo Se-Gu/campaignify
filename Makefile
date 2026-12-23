@@ -26,7 +26,7 @@ endef
 RUN_GO  := PKG='$(PKG)' $(TEST_COMPOSE) run --rm gotest
 # Compile and type-check only, offline: no databases, no tests, no downloads
 # (GOPROXY=off, npm --offline). The one command parallel agents may run.
-RUN_CHECK := $(TEST_COMPOSE) run --rm --no-deps -T -e GOPROXY=off gotest sh -c 'go build ./... && go vet ./...' \
+RUN_CHECK := $(TEST_COMPOSE) run --rm --no-deps -T -e GOPROXY=off gotest sh -c 'test -z "$$(gofmt -l . | tee /dev/stderr)" && go build ./... && go vet ./...' \
 	&& $(TEST_COMPOSE) run --rm --no-deps -T webtest sh -c 'npm ci --offline --no-progress >/dev/null && npm run typecheck'
 RUN_WEB := $(TEST_COMPOSE) run --rm webtest
 # Pull the Playwright image (about 2 GB) before anything starts, so a slow
