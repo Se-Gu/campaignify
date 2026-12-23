@@ -14,16 +14,20 @@ import (
 
 // Audience is who a rule reaches on the seeded database, as the product
 // would enqueue it: per channel, after consent, address validity and
-// de-duplication, keyed by user ID. It is computed only through
-// segment.Engine, never from hand-written SQL on a rule.
+// de-duplication. Each channel maps the normalised recipient address to the
+// user the product would send to. Scores compare recipients, not user IDs:
+// de-duplication keeps the lowest user ID per address, so a wider rule can
+// hand an address to a different user while the same person still gets one
+// message (found at Gate 7). It is computed only through segment.Engine,
+// never from hand-written SQL on a rule.
 type Audience struct {
-	SMS   map[int64]struct{}
-	Email map[int64]struct{}
+	SMS   map[string]int64
+	Email map[string]int64
 	// Matched is the number of users the rule selects before consent.
 	Matched int64
 }
 
-// Size is the number of (channel, user) pairs.
+// Size is the number of (channel, recipient) pairs.
 func (a Audience) Size() int { return len(a.SMS) + len(a.Email) }
 
 // AnchorTime returns the seed's anchor event time: the "now" both rules run
@@ -62,7 +66,7 @@ func ComputeAudience(ctx context.Context, q store.Querier, eng segment.Engine, r
 	return a, nil
 }
 
-func channelAudience(ctx context.Context, q store.Querier, eng segment.Engine, rule segment.Rule, ch channel.Channel, now time.Time) (map[int64]struct{}, error) {
+func channelAudience(ctx context.Context, q store.Querier, eng segment.Engine, rule segment.Rule, ch channel.Channel, now time.Time) (map[string]int64, error) {
 	aq, err := eng.Audience(rule, ch, now)
 	if err != nil {
 		return nil, err
@@ -72,14 +76,14 @@ func channelAudience(ctx context.Context, q store.Querier, eng segment.Engine, r
 		return nil, fmt.Errorf("eval: run %s audience: %w", ch, err)
 	}
 	defer rows.Close()
-	set := map[int64]struct{}{}
+	set := map[string]int64{}
 	for rows.Next() {
 		var id int64
 		var recipient string
 		if err := rows.Scan(&id, &recipient); err != nil {
 			return nil, fmt.Errorf("eval: scan %s audience: %w", ch, err)
 		}
-		set[id] = struct{}{}
+		set[recipient] = id
 	}
 	return set, rows.Err()
 }
@@ -100,7 +104,7 @@ func ConsentViolations(ctx context.Context, q store.Querier, a Audience) (int, e
 			continue
 		}
 		ids := make([]int64, 0, len(set))
-		for id := range set {
+		for _, id := range set {
 			ids = append(ids, id)
 		}
 		var n int
@@ -116,9 +120,9 @@ func ConsentViolations(ctx context.Context, q store.Querier, a Audience) (int, e
 
 // RuleScore compares a generated audience with the gold one.
 type RuleScore struct {
-	// Exact: both channels reach exactly the same users.
+	// Exact: both channels reach exactly the same recipients.
 	Exact bool
-	// Jaccard is |gold ∩ got| / |gold ∪ got| over (channel, user) pairs; 1
+	// Jaccard is |gold ∩ got| / |gold ∪ got| over (channel, recipient) pairs; 1
 	// when both are empty.
 	Jaccard      float64
 	SMSJaccard   float64
@@ -146,9 +150,9 @@ func ScoreAudiences(gold, got Audience) RuleScore {
 	return s
 }
 
-func overlap(a, b map[int64]struct{}) (inter, union int) {
-	for id := range a {
-		if _, ok := b[id]; ok {
+func overlap(a, b map[string]int64) (inter, union int) {
+	for r := range a {
+		if _, ok := b[r]; ok {
 			inter++
 		}
 	}

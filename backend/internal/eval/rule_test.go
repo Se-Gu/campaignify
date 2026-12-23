@@ -2,6 +2,7 @@ package eval_test
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	"github.com/Se-Gu/campaignify/backend/internal/eval"
@@ -57,7 +58,7 @@ func TestEquivalentRulesScoreTheSame(t *testing.T) {
 	}
 }
 
-// A wrong city scores lower: a disjoint city scores 0, and a rule that
+// A wrong city scores lower: a disjoint city scores near 0, and a rule that
 // keeps one of two gold cities scores strictly between 0 and 1.
 func TestWrongCityScoresLower(t *testing.T) {
 	events := `{"type":"event","event":"item_added_to_cart","count_operator":"gte","count":1,"in_the_last_days":30}`
@@ -72,8 +73,11 @@ func TestWrongCityScoresLower(t *testing.T) {
 	}
 
 	wrong := eval.ScoreAudiences(goldAud, compute(rule(`"Ankara"`)))
-	if wrong.Exact || wrong.Jaccard != 0 || wrong.Missing == 0 || wrong.Extra == 0 {
-		t.Errorf("wrong city: exact=%v jaccard=%v missing=%d extra=%d, want a miss with jaccard 0", wrong.Exact, wrong.Jaccard, wrong.Missing, wrong.Extra)
+	// Not exactly 0: the seed lets a few users share an earlier user's
+	// mailbox or phone (a family phone), whatever their city, so a recipient
+	// can be in both audiences.
+	if wrong.Exact || wrong.Jaccard >= 0.05 || wrong.Missing == 0 || wrong.Extra == 0 {
+		t.Errorf("wrong city: exact=%v jaccard=%v missing=%d extra=%d, want a miss with jaccard near 0", wrong.Exact, wrong.Jaccard, wrong.Missing, wrong.Extra)
 	}
 
 	wide := eval.ScoreAudiences(goldAud, compute(rule(`"İstanbul","Ankara"`)))
@@ -86,10 +90,10 @@ func TestWrongCityScoresLower(t *testing.T) {
 }
 
 func TestScoreAudiencesIsPure(t *testing.T) {
-	set := func(ids ...int64) map[int64]struct{} {
-		m := map[int64]struct{}{}
+	set := func(ids ...int64) map[string]int64 {
+		m := map[string]int64{}
 		for _, id := range ids {
-			m[id] = struct{}{}
+			m[fmt.Sprintf("r%d", id)] = id
 		}
 		return m
 	}
@@ -133,11 +137,13 @@ func TestConsentViolations(t *testing.T) {
 	if err != nil || n != 0 {
 		t.Fatalf("violations on a compiled audience = %d, %v; want 0", n, err)
 	}
-	if _, in := aud.SMS[13]; in {
-		t.Fatal("user 13 (GDPR off) is in the SMS audience")
+	for _, id := range aud.SMS {
+		if id == 13 {
+			t.Fatal("user 13 (GDPR off) is in the SMS audience")
+		}
 	}
 
-	forged := eval.Audience{SMS: map[int64]struct{}{13: {}}, Email: map[int64]struct{}{13: {}}}
+	forged := eval.Audience{SMS: map[string]int64{"+905550000013": 13}, Email: map[string]int64{"u13@example.com": 13}}
 	n, err = eval.ConsentViolations(ctx, db, forged)
 	if err != nil || n != 2 {
 		t.Fatalf("violations for a user without consent = %d, %v; want 2 (one per channel)", n, err)
