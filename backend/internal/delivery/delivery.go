@@ -22,9 +22,10 @@ import (
 	"github.com/Se-Gu/campaignify/backend/internal/content"
 	"github.com/Se-Gu/campaignify/backend/internal/jobs"
 	"github.com/Se-Gu/campaignify/backend/internal/platform"
+	"github.com/Se-Gu/campaignify/backend/internal/ratelimit"
 )
 
-// Deps are what the workers need. Every field is required.
+// Deps are what the workers need. Every field is required except Rand.
 type Deps struct {
 	Pool *pgxpool.Pool
 	// HTTP sends to the provider. Its Timeout should be PROVIDER_TIMEOUT.
@@ -37,6 +38,13 @@ type Deps struct {
 	Clock   platform.Clock
 	Log     *slog.Logger
 	Metrics *platform.Metrics
+	// Limiter paces sends per channel across every worker process and holds
+	// the shared channel pause (ratelimit.New in cmd/worker, a fake in
+	// tests).
+	Limiter ratelimit.Limiter
+	// Rand is the random source of the backoff jitter: it returns a float in
+	// [0, 1). Optional; the zero value uses math/rand/v2.
+	Rand func() float64
 }
 
 func (d Deps) validate() error {
@@ -62,16 +70,25 @@ func (d Deps) validate() error {
 	if d.Metrics == nil {
 		errs = append(errs, errors.New("delivery: Metrics is nil"))
 	}
+	if d.Limiter == nil {
+		errs = append(errs, errors.New("delivery: Limiter is nil"))
+	}
 	return errors.Join(errs...)
 }
 
-// AddWorkers registers the send and finalise workers on workers.
+// AddWorkers registers the send and finalise workers on workers, with the
+// default retry policy (base 1 s, cap 60 s, Retry-After cap 5 min).
+// NewClientConfig takes the policy from the configuration instead.
 func AddWorkers(workers *river.Workers, d Deps) error {
+	return addWorkers(workers, d, retryPolicy{})
+}
+
+func addWorkers(workers *river.Workers, d Deps, p retryPolicy) error {
 	if err := d.validate(); err != nil {
 		return err
 	}
-	river.AddWorker(workers, newSendWorker(d))
-	river.AddWorker(workers, &FinaliseWorker{pool: d.Pool, clock: d.Clock, log: d.Log})
+	river.AddWorker(workers, newSendWorker(d, p))
+	river.AddWorker(workers, &FinaliseWorker{pool: d.Pool, clock: d.Clock, log: d.Log, metrics: d.Metrics})
 	return nil
 }
 
@@ -91,7 +108,7 @@ func Queues(concurrency int) map[string]river.QueueConfig {
 // workers, queues, the periodic finaliser, timeouts and attempts from cfg.
 func NewClientConfig(cfg platform.DeliveryConfig, d Deps) (*river.Config, error) {
 	workers := river.NewWorkers()
-	if err := AddWorkers(workers, d); err != nil {
+	if err := addWorkers(workers, d, policyFromConfig(cfg)); err != nil {
 		return nil, err
 	}
 	return &river.Config{

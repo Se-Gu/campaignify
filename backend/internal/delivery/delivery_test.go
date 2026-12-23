@@ -3,6 +3,7 @@ package delivery_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -50,6 +51,19 @@ func (e fakeEngine) RenderEmailHTML(subject, body string, v content.Vars) string
 }
 func (fakeEngine) OutputSchema() map[string]any { return nil }
 
+// grantAll is a Limiter that never waits and never pauses; the real one is
+// tested in package ratelimit and in the reliability suite.
+type grantAll struct{}
+
+func (grantAll) Wait(context.Context, channel.Channel) error { return nil }
+func (grantAll) Pause(context.Context, channel.Channel, time.Time) error {
+	return nil
+}
+func (grantAll) PausedUntil(context.Context, channel.Channel) (time.Time, bool, error) {
+	return time.Time{}, false, nil
+}
+func (grantAll) Ready(context.Context) error { return nil }
+
 var t0 = time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC)
 
 type fixture struct {
@@ -75,6 +89,7 @@ func start(t *testing.T) *fixture {
 		Clock:       platform.NewFakeClock(t0),
 		Log:         slog.New(slog.NewTextHandler(t.Output(), &slog.HandlerOptions{Level: slog.LevelDebug})),
 		Metrics:     platform.NewMetrics(prometheus.NewRegistry()),
+		Limiter:     grantAll{},
 	}
 	cfg, err := delivery.NewClientConfig(platform.DeliveryConfig{
 		Concurrency:      2,
@@ -138,9 +153,12 @@ func exec(t *testing.T, pool *pgxpool.Pool, sql string, args ...any) {
 
 func insertUser(t *testing.T, pool *pgxpool.Pool, id int64, first string) {
 	t.Helper()
-	exec(t, pool, `INSERT INTO users (id, first_name, last_name, city, country, language, gender,
-		gdpr_optin, sms_optin, email_optin) VALUES ($1, $2, 'Lovelace', 'Istanbul', 'TR', 'tr', 'female', true, true, true)`,
-		id, first)
+	// Reachable on both channels: the worker re-checks consent and address
+	// before every send. User 1 is +905550000001 and ada@example.test.
+	exec(t, pool, `INSERT INTO users (id, first_name, last_name, email, phone_number, city, country, language, gender,
+		gdpr_optin, sms_optin, email_optin)
+		VALUES ($1, $2, 'Lovelace', $3, $4, 'Istanbul', 'TR', 'tr', 'female', true, true, true)`,
+		id, first, strings.ToLower(first)+"@example.test", fmt.Sprintf("+90555%07d", id))
 }
 
 func insertCampaign(t *testing.T, pool *pgxpool.Pool, status string) uuid.UUID {
