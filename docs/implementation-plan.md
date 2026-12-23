@@ -437,6 +437,22 @@ Every-gate steps, plus:
 - check that the agents' transcripts from the worktrees are where
   `sessions.py export` finds them.
 
+**Found at Gate 1 and carried into later cards:**
+
+- `W2-segment` (and the content decoder in `W3-content`): strict decoding
+  must match JSON field names exactly; `encoding/json` matches them
+  case-insensitively, so `"Segment_Name"` is accepted today. Needs a test.
+- `W2-seed`: the seed runs only on an empty database and dates events from
+  that first run, so the "last N days" audience shrinks on a long-lived
+  volume. Date events from the current time on start, or document the reset.
+- `W2-llm-segment`: with `ANTHROPIC_API_KEY` set, the api refuses to start
+  until the Anthropic client exists.
+- `W5-delivery`: a send that fails stays `sending` and its campaign never
+  completes (the happy path only, by design in Wave 1).
+- `W5-mockprovider`: `duplicate_deliveries` counts the same copy sent to one
+  person by two campaigns; it must count only the same message delivered
+  under two keys. Needs a contract decision first.
+
 ## 5. Wave 2 · F1: brief → validated segment → audience counts
 
 ### W2-segment

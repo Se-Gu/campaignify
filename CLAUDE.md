@@ -13,7 +13,7 @@ make test                             # Go vet + race, web unit, e2e; exit code 
 make test-go PKG=./internal/content/...
 make test-web                         # typecheck + vitest
 make e2e                              # Playwright smoke; first run pulls a ~2 GB image
-make check                            # offline compile + type-check, no tests (seconds)
+make check                            # offline gofmt + compile + type-check, no tests (seconds)
 ```
 
 Each checkout gets its own test project, so two worktrees can run `make test`
