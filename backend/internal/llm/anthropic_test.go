@@ -49,7 +49,9 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	f.calls++
 	f.path = r.URL.Path
-	f.keyOK = r.Header.Get("X-Api-Key") == testKey
+	// SDK v2.27 sends WithAPIKey as "Authorization: Bearer <key>"; older
+	// versions used X-Api-Key. Either way the configured key must arrive.
+	f.keyOK = r.Header.Get("X-Api-Key") == testKey || r.Header.Get("Authorization") == "Bearer "+testKey
 	f.request = nil
 	_ = json.Unmarshal(raw, &f.request)
 	f.mu.Unlock()
@@ -114,7 +116,7 @@ func TestAnthropicCompleteSendsTheConfiguredRequest(t *testing.T) {
 		t.Fatalf("%d call(s) to %q, want one to /v1/messages", f.calls, f.path)
 	}
 	if !f.keyOK {
-		t.Error("the configured API key was not sent in X-Api-Key")
+		t.Error("the configured API key was not sent (X-Api-Key or Authorization: Bearer)")
 	}
 	req := f.request
 	if req["model"] != "claude-test-model" {
