@@ -44,6 +44,9 @@ type Config struct {
 	Log   *slog.Logger
 	// Timeout bounds one attempt (platform.LLMConfig.Timeout); 0 means none.
 	Timeout time.Duration
+	// Metrics receives llm_requests_total and llm_validation_failures_total
+	// for every attempt. Nil records nothing.
+	Metrics *platform.Metrics
 }
 
 // Generator implements Service.
@@ -119,11 +122,13 @@ func (g *Generator) segmentAttempt(ctx context.Context, campaignID uuid.UUID, at
 		// The stop reason is checked here, before anything is parsed: a
 		// refusal's or max_tokens' partial text never reaches Decode.
 		gerr := classify(err, attempt)
+		g.observe(llm.TaskSegment, gerr, nil)
 		g.recordFailure(ctx, rec, err, gerr)
 		return segment.Rule{}, "", nil, gerr
 	}
 
 	rule, errs := g.cfg.Segments.Decode([]byte(resp.Text))
+	g.observe(llm.TaskSegment, nil, errs)
 	rec.model, rec.raw, rec.usage, rec.errs = resp.Model, resp.Text, resp.Usage, errs
 	if err := g.save(ctx, rec); err != nil {
 		return segment.Rule{}, "", nil, &Error{Kind: ErrInternal, Attempts: attempt, Err: err}
@@ -195,6 +200,7 @@ func (g *Generator) contentAttempt(ctx context.Context, req ContentRequest, atte
 	if err != nil {
 		rec.latency = g.cfg.Clock.Now().Sub(start)
 		gerr := classify(err, attempt)
+		g.observe(llm.TaskContent, gerr, nil)
 		g.recordFailure(ctx, rec, err, gerr)
 		return content.Content{}, "", nil, gerr
 	}
@@ -215,6 +221,7 @@ func (g *Generator) contentAttempt(ctx context.Context, req ContentRequest, atte
 		// the partial output and never decoded.
 		rec.raw = raw.String()
 		gerr := classify(err, attempt)
+		g.observe(llm.TaskContent, gerr, nil)
 		g.recordFailure(ctx, rec, err, gerr)
 		return content.Content{}, "", nil, gerr
 	}
@@ -225,6 +232,7 @@ func (g *Generator) contentAttempt(ctx context.Context, req ContentRequest, atte
 		text = raw.String()
 	}
 	c, errs := g.cfg.Content.Decode([]byte(text), req.Lengths)
+	g.observe(llm.TaskContent, nil, errs)
 	rec.model, rec.raw, rec.usage, rec.errs = resp.Model, text, resp.Usage, errs
 	if err := g.save(ctx, rec); err != nil {
 		return content.Content{}, "", nil, &Error{Kind: ErrInternal, Attempts: attempt, Err: err}
@@ -233,6 +241,35 @@ func (g *Generator) contentAttempt(ctx context.Context, req ContentRequest, atte
 		return content.Content{}, text, errs, nil
 	}
 	return c, text, nil, nil
+}
+
+// observe counts one attempt. gerr is the failure of the call itself (nil
+// when the model answered); errs are the validation errors of an answer.
+// Labels stay bounded: kind is segment or content, outcome one of the
+// LLMOutcome* constants, rule a validation error code.
+func (g *Generator) observe(kind llm.Task, gerr *Error, errs validation.Errors) {
+	m := g.cfg.Metrics
+	if m == nil {
+		return
+	}
+	outcome := platform.LLMOutcomeOK
+	switch {
+	case gerr != nil:
+		switch gerr.Kind {
+		case ErrRefusal:
+			outcome = platform.LLMOutcomeRefusal
+		case ErrMaxTokens:
+			outcome = platform.LLMOutcomeMaxTokens
+		default:
+			outcome = platform.LLMOutcomeError
+		}
+	case len(errs) > 0:
+		outcome = platform.LLMOutcomeInvalid
+	}
+	m.LLMRequests.WithLabelValues(string(kind), outcome).Inc()
+	for _, e := range errs {
+		m.LLMValidationFailures.WithLabelValues(string(kind), e.Code).Inc()
+	}
 }
 
 func (g *Generator) attemptContext(ctx context.Context) (context.Context, context.CancelFunc) {
