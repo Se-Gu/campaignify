@@ -18,6 +18,7 @@ export const TESTIDS = {
   segmentCountEmail: 'segment-count-email',
   segmentAssumptions: 'segment-assumptions',
   segmentUnsupported: 'segment-unsupported',
+  segmentEdit: 'segment-edit', // opens the group builder (D25)
   segmentRegenerate: 'segment-regenerate',
   segmentError: 'segment-error',
 

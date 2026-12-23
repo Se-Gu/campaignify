@@ -575,3 +575,17 @@ Three changes to the Wave 0 contracts, found while merging Wave 1.
   Gate 6. The `generation` change was outside the card's owned paths and was
   accepted at review because metrics belong where attempts are made.
 
+## D25. A testid for the segment Edit button
+
+- **Context:** the Wave 7 end-to-end test selects elements only through the
+  frozen `web/src/testids.ts`. The segment card's Edit button, which opens
+  the group builder, had no testid, only `data-action="edit-segment"`.
+- **Decision:** add `segmentEdit: 'segment-edit'` to the contract and to the
+  button. The change only adds an entry; no existing id changes.
+- **Alternatives:** select the button by its role and label in the test. That
+  breaks the testids-only rule, and the polish card could reword the button
+  while the test is being written.
+- **Consequences:** one more id that UI changes must keep.
+- **Decided by:** the user, on Claude's recommendation, before Wave 7's e2e
+  and polish cards started.
+

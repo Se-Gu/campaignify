@@ -117,6 +117,7 @@ const canRetry = computed(() => props.editable && props.error?.code !== 'not_edi
           type="button"
           class="btn"
           data-action="edit-segment"
+          :data-testid="TESTIDS.segmentEdit"
           :disabled="loading || busy"
           @click="$emit('edit')"
         >
