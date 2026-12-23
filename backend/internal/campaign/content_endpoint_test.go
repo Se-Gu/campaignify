@@ -198,6 +198,7 @@ func TestGenerateContentStoresRuleTextAndKeepsOldCopyOnFailure(t *testing.T) {
 	}
 
 	// Regenerating for segment B records B.
+	gen.fail.Store(false)
 	got, err = svc.GenerateContent(ctx, c.ID, func(generation.ContentEvent) {})
 	if err != nil {
 		t.Fatal(err)
