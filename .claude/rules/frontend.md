@@ -30,3 +30,21 @@ to end.
   type and colour, and accessible labels.
 - Logic-heavy pieces get unit tests (stream parsing, counters). One end-to-end
   test covers the full flow.
+
+## Visual system (the redesign, D28)
+
+- `docs/design/` holds the reference mockups and the list of places where the
+  app departs from them. Reproduce the direction; do not redesign it.
+- Every colour, type size, radius and gap comes from the tokens in
+  `web/src/styles.css`; a literal one in a component is a bug. Layout
+  dimensions (column widths, icon sizes) may be literal.
+- One family (Geist, self-hosted) and Lucide icons at a consistent stroke.
+- Flat white surfaces, 1 px borders, structure from whitespace and dividers.
+- Orange (`--action`) is the one main action on a screen, nothing else. Links
+  and emphasis are ink and weight, not colour.
+- Not allowed: gradients, decorative shadows, glass, large radii, cards inside
+  cards, coloured icon tiles, sparkle or "AI" icons, illustrations, extra
+  dashboard metrics, and controls with nothing behind them.
+- After changing a screen, render it in the container browser at 1600×1000
+  and 375 px, compare with the reference, and fix what differs before calling
+  it done. Compilation and passing tests are not a visual check.

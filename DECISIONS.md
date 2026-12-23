@@ -639,3 +639,29 @@ Three changes to the Wave 0 contracts, found while merging Wave 1.
   the README say "via OpenRouter", never "the Anthropic API".
 - **Decided by:** the user, on Claude's recommendation.
 
+
+## D28. Frontend visual system: tokens, Geist and Lucide, no CSS framework
+
+- **Context:** the user judged the first UI weak and brought two mockups made
+  with ChatGPT (`docs/design/`). ChatGPT also proposed React, Tailwind and
+  Radix to build them.
+- **Decision:** stay on Vue 3 with plain CSS. One token sheet
+  (`web/src/styles.css`) holds every colour, size and gap; components use
+  only tokens. Two runtime dependencies: `@fontsource-variable/geist` (the
+  mockups' typeface, self-hosted so the app still needs no network) and
+  `@lucide/vue` (icons; `lucide-vue-next` is deprecated in its favour). The
+  mockup's orange (#ff4d00) gives white text 3.3:1, below WCAG AA, so the
+  action colour is the same hue at 4.6:1 (#d4400a). The home page holds the
+  brief box and the list; `/campaigns/new` redirects to it.
+- **Alternatives:** React (the case requires Vue, and it would discard the
+  tested UI); Tailwind (what it would add here is a token set, which CSS
+  custom properties already give with no build step); Radix or its Vue port
+  Reka UI (we have one dialog, served by the native `<dialog>`, and no menus);
+  pre-styled component kits (their defaults are what the redesign moves away
+  from).
+- **Consequences:** discipline is by rule and review, not by a framework that
+  makes stray values impossible; `.claude/rules/frontend.md` states the rules
+  and requires a screenshot comparison per screen. The example briefs on the
+  home page are checked against the seed, so a first try reaches people.
+- **Decided by:** the user chose the direction and the redesign-first order;
+  Claude recommended the stack, and the user accepted it.
