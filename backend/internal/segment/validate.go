@@ -340,6 +340,10 @@ func (c *checker) rangeContradictions(set []pathed) {
 		days    int
 	}
 	ranges := map[key]span{}
+	// excluded holds the neq values per subject: neq alone never empties a
+	// range, but it does once the range has narrowed to that one value
+	// (eq 30 with neq 30, or gte 30, lte 30 and neq 30), in either order.
+	excluded := map[key]map[int64]bool{}
 	for _, pc := range set {
 		var (
 			k      key
@@ -360,17 +364,23 @@ func (c *checker) rangeContradictions(set []pathed) {
 		default:
 			continue
 		}
-		if op == OpNeq {
-			continue // excludes a single value; never empties a range on its own
-		}
 		prev, seen := ranges[k]
 		if !seen {
 			prev = domain
 		}
-		next := prev.intersect(compareRange(op, v))
-		if next.empty() && !prev.empty() {
+		next := prev
+		if op == OpNeq {
+			if excluded[k] == nil {
+				excluded[k] = map[int64]bool{}
+			}
+			excluded[k][int64(v)] = true
+		} else {
+			next = prev.intersect(compareRange(op, v))
+		}
+		if !prev.empty() && (next.empty() || next.lo == next.hi && excluded[k][next.lo]) {
 			c.add(pc.path, CodeContradiction, "%s cannot be %s %d together with the other conditions on it in this group, so nobody matches",
 				what, compareLabels[op], v)
+			next = span{1, 0} // report once per subject
 		}
 		ranges[k] = next
 	}
