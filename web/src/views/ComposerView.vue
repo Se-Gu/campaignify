@@ -2,7 +2,9 @@
 // The composer: brief → audience → streamed copy → approve.
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
+import type { Content, Rule } from '../api/types.ts'
 import CopyCards from '../composer/CopyCards.vue'
+import PreviewPanel from '../composer/PreviewPanel.vue'
 import SegmentCard from '../composer/SegmentCard.vue'
 import { useComposer } from '../composer/store.ts'
 import { useSegmentSchema } from '../composer/segmentSchema.ts'
@@ -23,9 +25,18 @@ const brief = ref('')
 const briefLength = computed(() => [...brief.value.trim()].length)
 const briefValid = computed(() => briefLength.value > 0 && briefLength.value <= BRIEF_LIMIT)
 
+// Editing state that lives in the view: whether the group builder is open,
+// and whether either editor holds changes that are not saved yet.
+const editingSegment = ref(false)
+const segmentDirty = ref(false)
+const copyDirty = ref(false)
+
 watch(
   () => props.id,
   (id) => {
+    editingSegment.value = false
+    segmentDirty.value = false
+    copyDirty.value = false
     if (id === undefined) {
       composer.reset()
       brief.value = ''
@@ -50,21 +61,37 @@ const campaign = computed(() => s.campaign)
 const editable = computed(
   () => campaign.value?.status === 'draft' || campaign.value?.status === 'ready',
 )
+// Approval closes the builder: the campaign can no longer change.
+watch(editable, (e) => {
+  if (!e) editingSegment.value = false
+})
 const approved = computed(
   () => campaign.value?.status === 'sending' || campaign.value?.status === 'completed',
 )
+// Approval is for what the marketer reviewed: the saved campaign. Unsaved
+// edits would be left out of it, so they block it until saved or discarded.
+const unsaved = computed(() => segmentDirty.value || copyDirty.value)
+const saving = computed(() => s.segmentSave.loading || s.contentSave.loading)
 const canApprove = computed(
   () =>
     campaign.value?.status === 'ready' &&
     !s.segment.loading &&
     !s.content.loading &&
+    !saving.value &&
+    !unsaved.value &&
     !s.approve.loading &&
     s.approve.result === null,
+)
+/** Something is in flight that the audience or copy editors must wait for. */
+const segmentBusy = computed(() => s.content.loading || s.contentSave.loading || s.approve.loading)
+const copyEditable = computed(
+  () => editable.value && !s.segment.loading && !s.segmentSave.loading && !editingSegment.value,
 )
 const approveHint = computed(() => {
   const c = campaign.value
   if (!c?.segment) return 'Approval needs an audience and valid copy.'
   if (!c.content || s.content.loading) return 'Approval needs valid copy.'
+  if (unsaved.value) return 'Save or discard your changes first: approval covers the saved version only.'
   const { sms, email } = c.segment.counts
   const n = new Intl.NumberFormat('en')
   return `Approving queues ${n.format(sms.reachable)} SMS and ${n.format(email.reachable)} emails. Nothing is sent before you approve.`
@@ -74,18 +101,71 @@ async function approve() {
   // The button is disabled while in flight, and the store ignores a second
   // call; the server's idempotent approval covers what the UI cannot.
   if (!canApprove.value) return
-  const result = await composer.approve()
+  // The version on the button is the one the marketer reviewed.
+  const result = await composer.approve(campaign.value?.version)
   if (result !== null) {
     await router.push({ name: 'campaign-dashboard', params: { id: result.campaign_id } })
   }
 }
 
-// A version conflict means the campaign changed since it was reviewed: show
-// the current version instead of approving blind.
+// A version conflict is already handled by the store (it reloaded the campaign
+// and listed what changed). Only when that reload failed is a reload offered.
 function onApproveRetry() {
   if (s.approve.error?.code === 'version_conflict') reload()
   else void approve()
 }
+const approveRetryLabel = computed(() => {
+  if (s.approve.conflict) return undefined // nothing to retry: review, then approve again
+  return s.approve.error?.code === 'version_conflict' ? 'Reload the campaign' : 'Try again'
+})
+
+// ---- Audience editing ----
+
+async function openBuilder() {
+  editingSegment.value = true
+  await segmentSchema.load()
+}
+
+async function saveSegment(rule: Rule) {
+  if (await composer.saveSegment(rule)) {
+    editingSegment.value = false
+    segmentDirty.value = false
+  }
+}
+
+function closeBuilder() {
+  composer.clearSegmentSaveError()
+  editingSegment.value = false
+  segmentDirty.value = false
+}
+
+// ---- Copy editing ----
+
+async function saveContent(content: Content) {
+  await composer.saveContent(content)
+}
+
+// Writing new copy replaces what the marketer typed, so ask first.
+function generateCopy() {
+  if (copyDirty.value && !window.confirm('Writing new copy discards your unsaved edits. Continue?')) return
+  void composer.runContent()
+}
+
+// ---- Preview: the saved copy for real recipients, refreshed on every change
+// to the audience or the copy (each bumps the version).
+const previewKey = computed(() => {
+  const c = campaign.value
+  if (!c || !c.segment || !c.content || s.segment.loading || s.content.loading) return null
+  return `${c.id}:${c.version}`
+})
+watch(
+  previewKey,
+  (key) => {
+    if (key === null) composer.clearPreview()
+    else void composer.loadPreview()
+  },
+  { immediate: true },
+)
 
 function reload() {
   if (props.id !== undefined) void composer.loadCampaign(props.id, true)
@@ -156,7 +236,17 @@ function reload() {
           :loading="s.segment.loading"
           :error="s.segment.error"
           :editable="editable"
+          :busy="segmentBusy"
+          :editing="editingSegment"
+          :saving="s.segmentSave.loading"
+          :save-error="s.segmentSave.error"
+          :schema-loading="segmentSchema.state.loading"
+          :schema-error="segmentSchema.state.error"
           @regenerate="composer.runSegment()"
+          @edit="openBuilder"
+          @cancel-edit="closeBuilder"
+          @save="saveSegment"
+          @dirty="segmentDirty = $event"
         />
 
         <CopyCards
@@ -167,9 +257,23 @@ function reload() {
           :copy-stale="campaign.copy_stale"
           :has-segment="campaign.segment !== null"
           :placeholder-lengths="campaign.segment?.placeholder_lengths ?? null"
-          :editable="editable"
-          @generate="composer.runContent()"
+          :editable="copyEditable"
+          :saving="s.contentSave.loading"
+          :save-error="s.contentSave.error"
+          @generate="generateCopy"
           @cancel="composer.cancelContent()"
+          @save="saveContent"
+          @edit="composer.clearContentSaveError()"
+          @dirty="copyDirty = $event"
+        />
+
+        <PreviewPanel
+          :preview="s.preview.data"
+          :version="s.preview.version"
+          :loading="s.preview.loading"
+          :error="s.preview.error"
+          :has-copy="campaign.segment !== null && campaign.content !== null"
+          @retry="composer.loadPreview()"
         />
 
         <section class="card" aria-labelledby="approve-heading">
@@ -188,10 +292,22 @@ function reload() {
               v-if="s.approve.error"
               :data-testid="TESTIDS.approveError"
               :error="s.approve.error"
-              title="Not approved"
-              :retry-label="s.approve.error.code === 'version_conflict' ? 'Reload the campaign' : 'Try again'"
+              :title="s.approve.conflict ? 'Not approved: the campaign changed' : 'Not approved'"
+              :retry-label="approveRetryLabel"
               @retry="onApproveRetry"
-            />
+            >
+              <div v-if="s.approve.conflict" class="conflict" data-conflict="true">
+                <p>
+                  You approved version {{ s.approve.conflict.reviewed }}, but the campaign is now at version
+                  {{ s.approve.conflict.current }}. Nothing was sent. The page shows the current version; what
+                  changed:
+                </p>
+                <ul>
+                  <li v-for="c in s.approve.conflict.changes" :key="c">{{ c }}</li>
+                </ul>
+                <p>Review it, then approve again.</p>
+              </div>
+            </ErrorNotice>
             <div class="row">
               <button
                 type="button"
@@ -218,5 +334,16 @@ function reload() {
 }
 .over {
   color: var(--danger);
+}
+.conflict {
+  flex: 1 1 100%;
+  color: var(--ink);
+}
+.conflict p {
+  margin: 0 0 var(--space-1);
+}
+.conflict ul {
+  margin: 0 0 var(--space-2);
+  padding-left: var(--space-5);
 }
 </style>
