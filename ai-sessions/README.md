@@ -33,9 +33,15 @@ The transcripts are unedited except for privacy masking. The masking is done by
   - e-mail addresses outside public or example domains appear as
     `[redacted-email]`;
   - the home directory appears as `~`.
+- **Images:** text masking cannot see inside a picture, and a pasted
+  screenshot can show the rest of the author's screen. So every image is
+  replaced with an `[image removed: …]` marker, except screenshots of this app
+  that the headless container browser saved and Claude read back to check the
+  UI. The design mockups that were pasted into a session are committed in
+  [`docs/design/`](../docs/design/) instead.
 
 Conversation turns, tool calls and tool results are otherwise as recorded.
-Nothing is summarised, reordered or removed.
+Nothing is summarised or reordered, and nothing else is removed.
 
 The early sessions ran before the isolated setup described below existed, so
 they carry more redaction markers than later ones.
@@ -49,7 +55,8 @@ commit for:
 - secrets;
 - unredacted harness context;
 - connector tool names;
-- unknown e-mail addresses.
+- unknown e-mail addresses;
+- images outside the screenshots described above.
 
 The git pre-commit hook in `.githooks/` runs the same check on every commit. The
 term list is private and kept outside the repository. The tool never prints a
@@ -61,3 +68,12 @@ Later sessions run with a dedicated Claude Code config directory and claude.ai
 connectors off. Instruction files from outside the repo are excluded. See
 `scripts/claude-isolated.sh`. `sessions.py audit` reports what a raw
 transcript contains before export, in counts only.
+
+## Other AI tools
+
+- **ChatGPT**, for the frontend redesign: it produced the two mockups in
+  [`docs/design/`](../docs/design/) and a proposed implementation approach.
+  Claude Code reviewed that proposal in the session that follows it and
+  rejected part of it (React, Tailwind, Radix, the borrowed logo); the reasons
+  are in that session and in `docs/design/README.md`. Chat:
+  https://chatgpt.com/share/6b2c371d-83d8-83ed-83f7-e5d9891837fb

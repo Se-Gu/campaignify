@@ -33,6 +33,7 @@ at once. Never run npm on the host; it runs only in containers.
   faults, provider as the oracle); `make test-go PKG=./test/reliability/...`.
 - `backend/test/adversarial/`: hostile inputs at every trust boundary.
 - `evals/cases/` (eval set), `evals/reports/` (committed run reports).
+- `docs/design/`: mockups for the frontend redesign, and where the app departs from them.
 - `scripts/`: `wave-check.sh` (a branch touched only its owned paths),
   `sessions/sessions.py` (masked export of session records),
   `claude-isolated.sh`.
