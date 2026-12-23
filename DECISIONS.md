@@ -1,0 +1,350 @@
+# Decisions
+
+Significant design decisions, with the alternatives and the reasons. The design
+itself is [docs/architecture.md](docs/architecture.md).
+
+Each entry has a **Decided by** line. It records whether the user accepted
+Claude's recommendation or overrode it. When a decision changes, its entry is
+updated.
+
+## D1. Backend in Go
+
+- **Context:** The case allows PHP or Go. The backend needs:
+  - a long-running concurrent worker;
+  - SSE streams;
+  - a mock provider that accepts a message and then drops the connection.
+- **Decision:** Go. One module and one image, with separate binaries: `api`,
+  `worker`, `mockprovider`, `setup` and `eval`.
+- **Alternatives:** PHP with Laravel, which has queues, Redis throttling and
+  migrations built in.
+- **Why:**
+  - The standard library covers the worker, SSE and connection hijacking.
+  - `go test -race` gives real concurrency tests.
+  - Insider runs Go.
+- **Consequences:** More hand-written plumbing than a framework gives.
+- **Decided by:** the user, on Claude's recommendation (2026-12-23).
+
+## D2. River as the queue, with `messages` as the source of truth
+
+- **Context:**
+  - An async queue sits between approval and sending.
+  - Duplicate sends and retry behaviour are graded.
+  - The user prefers not to reinvent the wheel.
+- **Decision:** [River](https://riverqueue.com/docs), a Go job queue on the same
+  Postgres. Each fact lives in one place:
+  - `messages` holds *what happened* to each message;
+  - River's job (args `{message_id}`) holds *when to try next*.
+
+  Three of River's documented features keep the two consistent:
+  - approval inserts the jobs in the same transaction as the messages
+    (`InsertManyFastTx`);
+  - final outcomes commit together with the job's completion (`JobCompleteTx`);
+  - workers are idempotent, because River runs a job at least once and
+    possibly twice at the same time after a rescue.
+- **Alternatives:**
+  - A hand-rolled queue on `messages` (`FOR UPDATE SKIP LOCKED` plus leases).
+    This was Claude's first recommendation.
+  - RabbitMQ, Kafka or SQS. A dual write between the database and the broker
+    would need an outbox anyway.
+- **Why:**
+  - River brings claiming, retry scheduling, snoozing and stuck-job rescue,
+    tested elsewhere.
+  - The pattern above answers the concern behind the first recommendation:
+    duplicated state between the job and the message.
+  - The graded logic stays in our code: outcome classification, `Retry-After`,
+    idempotency, consent re-check and the rate limiter.
+- **Consequences:**
+  - River is pre-1.0, so the version is pinned.
+  - Its defaults are overridden: rescue after 60 s instead of 1 h, our attempt
+    limit instead of 25, our backoff instead of attempt⁴ seconds.
+  - On the last attempt the worker must mark the message `failed` itself.
+  - River's unique-job guard expires with completed-job retention (24 h by
+    default), so it is not relied on. The `UNIQUE` constraint on `messages` is
+    the guarantee.
+  - River's docs don't document injecting a clock into River itself. Retry
+    maths is tested as our own functions.
+  - Open-source River has no rate limit, hence D4.
+- **Decided by:** the user. Claude checked River's docs in response to the
+  user's question and withdrew its recommendation of a hand-rolled queue.
+
+## D3. At-least-once attempts, one idempotency key per message
+
+- **Context:**
+  - Exactly-once delivery over a network is impossible.
+  - The case includes a provider that accepts a message and then loses the
+    response.
+- **Decision:**
+  - The message ID is the provider's `Idempotency-Key`, reused on every retry
+    and rerun.
+  - `UNIQUE (campaign_id, channel, recipient)` is enforced in the database.
+  - Every message update is conditional. Final statuses never change.
+  - Approval is a compare-and-set on the campaign version.
+- **Alternatives:**
+  - deduplication in application code only;
+  - a new key per attempt.
+- **Why:** Constraints and idempotency still hold under parallel workers,
+  double approval and job reruns, not only on the happy path.
+- **Consequences:**
+  - The mock provider must implement idempotency; Insider's public API
+    documents none.
+  - A real provider without idempotency keys would need a status lookup
+    before each retry.
+- **Decided by:** proposed by Claude and not contested in review.
+
+## D4. Rate limit with GCRA in Valkey
+
+- **Context:** At most 100 messages per second per channel, across all workers.
+- **Decision:**
+  - One GCRA key per channel in Valkey (`go-redis` + `redis_rate`).
+  - Burst 1, pacing 95/s by default.
+  - A channel pause key, set from `Retry-After`.
+  - Workers stop sending while Valkey is down.
+- **Alternatives:**
+  - a Postgres advisory-lock leader per channel: no extra container, but idle
+    workers and a split-brain window during handover;
+  - a Postgres token bucket: a hot-row lock on every send;
+  - a per-worker share of 100/N, which breaks when N changes.
+- **Why:**
+  - One shared budget, however many workers run.
+  - Evenly paced grants.
+- **Consequences:**
+  - One more container.
+  - The limit counts messages, as the case says. Insider counts SMS parts,
+    which would be a one-line change.
+- **Decided by:** the user, on Claude's recommendation.
+
+## D5. Retry policy
+
+- **Context:** The provider returns 5xx, times out, drops connections, and
+  sends 429 with `Retry-After` in seconds or as an HTTP date.
+- **Decision:**
+  - **Outcomes are classified** as success, retryable (5xx, timeout, connection
+    error, 429) or permanent (other 4xx).
+  - **Backoff** is exponential with full jitter: base 1 s, cap 60 s, 5 attempts
+    and a 1 h deadline by default. It runs as the worker's `NextRetry`.
+  - **`Retry-After`** is parsed in both formats. Negative or past values mean
+    now, and values are capped at 5 min. It sets a channel pause and snoozes
+    the job, which uses no attempt but is bounded by the deadline.
+- **Alternatives:** River's default policy: attempt⁴ seconds, 25 attempts.
+- **Why:**
+  - Bounded.
+  - Honours the provider.
+  - Testable with an injected clock.
+- **Consequences:** A long 429 storm ends in `failed` at the deadline instead
+  of retrying forever.
+- **Decided by:** proposed by Claude and not contested. Snoozing replaced
+  rescheduling when River was chosen (D2).
+
+## D6. An ambiguous final attempt ends in `failed`
+
+- **Context:** Retries can run out after a timeout or a dropped connection,
+  when the provider may have accepted the message.
+- **Decision:**
+  - The status is `failed`.
+  - `last_error` records that the provider may have accepted the message.
+  - The message is never resent under a new key.
+- **Alternatives:** a separate final status, `unknown`. This was Claude's
+  recommendation.
+- **Why:**
+  - One status fewer in the UI, metrics and tests.
+  - Closer to Insider's status set (Sent, Delivered, Undelivered, Dropped).
+- **Consequences:**
+  - `failed` sometimes means "may have been delivered". Only `last_error` tells
+    the cases apart.
+  - The UI offers no manual resend, which could reach someone twice.
+- **Decided by:** the user, overriding Claude's recommendation.
+
+## D7. Consent: audience snapshot at approval, re-checked at send
+
+- **Context:** Never send on a channel the user hasn't opted into, including
+  when consent is revoked after approval.
+- **Decision:**
+  - A user is reachable on a channel when `gdpr_optin`, the channel opt-in and
+    a valid address all hold.
+  - The audience is snapshotted at approval.
+  - Consent is checked again at send time. A revoked user becomes
+    `dropped (consent_revoked)`.
+  - Consent granted after approval doesn't add anyone.
+  - Consent fields are not in the rule schema the model sees.
+- **Alternatives:**
+  - checking only at approval;
+  - re-evaluating the whole audience at send time.
+- **Why:**
+  - It matches Insider, which checks the latest consent status before sending.
+  - The model cannot select users without consent, because that capability
+    doesn't exist.
+- **Consequences:** A revocation after the provider has accepted the message
+  can't be recalled.
+- **Decided by:** proposed by Claude and not contested.
+
+## D8. Segment rule: Insider-style condition groups, compiled to parameterised SQL
+
+- **Context:**
+  - The brief is untrusted.
+  - The rule must never run as SQL.
+  - Structured outputs don't allow recursive schemas.
+- **Decision:**
+  - **Shape:** up to 3 condition groups, AND/OR inside and between them, no
+    recursion.
+  - **Conditions** are typed: text attribute, number attribute, or event
+    count in the last N days.
+  - **Enumerations** come from reference data.
+  - **Validation and compilation** are ours, in Go. The compiler uses a
+    whitelisted column map, binds every value as a parameter, and always
+    appends the reachability predicates.
+- **Alternatives:**
+  - the model writes SQL;
+  - a recursive boolean tree;
+  - free text.
+- **Why:**
+  - The output shape is constrained by the API.
+  - Every safety property is enforced in code.
+  - It matches Insider's segment builder.
+- **Consequences:** Briefs that need deeper nesting, or attributes we don't
+  have, are reported in `unsupported`, never approximated.
+- **Decided by:** proposed by Claude and not contested.
+
+## D9. SMS limit: 160 code points after worst-case rendering
+
+- **Context:**
+  - The case says SMS at most 160 characters.
+  - Turkish letters force UCS-2, where one real SMS part holds 70.
+- **Decision:**
+  - Enforce 160 Unicode code points for SMS and 80 for the subject, against
+    the worst-case rendered placeholders.
+  - Show the GSM-7 or UCS-2 encoding and the part count, without enforcing
+    them.
+- **Alternatives:** enforce one real part (160 GSM-7, 70 UCS-2).
+- **Why:**
+  - Exactly the case's rule.
+  - Turkish copy rarely fits in 70.
+- **Consequences:** A valid Turkish SMS can cost 3 parts. The UI makes that
+  visible.
+- **Decided by:** the user, on Claude's recommendation.
+
+## D10. Model: Opus 5.5, switch only on eval evidence
+
+- **Decision:** `claude-opus-5-5` by default, set by `ANTHROPIC_MODEL`.
+  Replace it with a cheaper model only when the eval shows equal rule and copy
+  accuracy.
+- **Alternatives:** Sonnet 5.5 from the start, which is faster and half the
+  price.
+- **Why:** Start from the most capable model, and let measurements justify a
+  cheaper one.
+- **Consequences:**
+  - Slower and pricier generations.
+  - Thinking can't be turned off on Opus 5.5, so effort is the speed lever.
+- **Decided by:** the user, on Claude's recommendation.
+
+## D11. Copy is generated after the segment
+
+- **Context:** The first proposal generated the segment and the copy in
+  parallel, from the brief alone. In review, Claude flagged the weak point:
+  the copy could mention audience traits the validated rule doesn't select.
+- **Decision:**
+  - The copy prompt gets the brief (untrusted) plus `rule_text`, which our code
+    renders from the validated rule.
+  - The campaign stores the `rule_text` the copy was written for. When the
+    segment changes, the UI warns and offers to regenerate, without blocking
+    approval.
+- **Alternatives:** parallel generation from the brief.
+- **Why:**
+  - The copy can only claim what the audience really is.
+  - It matches the case's flow order: see the segment, then watch the copy.
+- **Consequences:**
+  - The copy starts streaming only after the segment call returns.
+  - Content generation needs a valid segment.
+- **Decided by:** the user, on Claude's recommendation. This reversed Claude's
+  own first proposal.
+
+## D12. Full segment group builder, driven by the backend's schema
+
+- **Context:**
+  - The marketer must be able to edit before approving.
+  - The frontend is 20% of the score.
+- **Decision:**
+  - The marketer can add or remove groups and conditions, set the operators,
+    and pick fields, operators and values.
+  - The builder takes its options from `GET /api/segment-schema`. That
+    endpoint comes from the same definition as the validator and the model's
+    output schema.
+  - Every save is validated on the server and recounted.
+- **Alternatives:**
+  - editing values and removing conditions only (Claude's recommendation);
+  - regenerating only.
+- **Why:**
+  - The fullest answer to "edit before approve".
+  - One schema definition keeps the UI, the validator and the model aligned.
+- **Consequences:** Roughly double the segment UI work and its tests.
+- **Decided by:** the user, overriding Claude's recommendation.
+
+## D13. English UI, copy in the brief's language
+
+- **Decision:**
+  - The UI and docs are in English.
+  - The copy follows the brief's language.
+  - The seed data uses Turkish names and cities.
+- **Alternatives:**
+  - always-Turkish copy (the first proposal);
+  - a Turkish UI.
+- **Why:**
+  - Any reviewer can read the UI.
+  - The Unicode and SMS encoding paths are still exercised.
+- **Consequences:** The mock LLM and the content checks handle Turkish and
+  English briefs.
+- **Decided by:** the user, on Claude's recommendation.
+
+## D14. SSE for live updates; an in-process mock LLM
+
+- **Decision:**
+  - **SSE:** a POST stream for copy generation, and an EventSource for
+    delivery progress.
+  - **Mock LLM:** implements the same `llm.Client` interface, emits raw JSON
+    text deltas, and is used automatically when `ANTHROPIC_API_KEY` is empty.
+- **Alternatives:**
+  - for live updates: WebSocket (bidirectional is not needed), or polling
+    (copy needs streaming anyway);
+  - for the mock: a fake Anthropic HTTP server, which would test the SDK
+    rather than our code.
+- **Why:**
+  - The simplest transport for one-way streams.
+  - Every test and the no-key demo exercise the real streaming, validation and
+    repair code.
+- **Consequences:**
+  - nginx must not buffer SSE.
+  - The mock proves the wiring, not model quality. The eval with a real key
+    does that.
+- **Decided by:** proposed by Claude and not contested.
+
+## D15. Containers and dependencies
+
+Each one has a reason:
+
+- **Containers:**
+  - `postgres`: source of truth and queue (D2).
+  - `valkey`: the shared rate limiter (D4).
+  - `mockprovider`: the case requires a mock provider.
+  - `web` (nginx): serves the SPA and proxies the API on one origin.
+  - `api` and `worker` (×2, so multi-worker behaviour is always exercised).
+  - `setup`: one-shot migrations and seed.
+- **Go:**
+  - `pgx/v5`: the database driver, needed for hand-written dynamic SQL.
+  - `river` and `riverpgxv5`: the queue (D2).
+  - `go-redis` and `redis_rate`: the rate limiter (D4).
+  - `anthropic-sdk-go/v2`: the Claude API.
+  - `prometheus/client_golang`: `/metrics`.
+- **Web:**
+  - Vue 3, vue-router, Vite and TypeScript.
+  - Vitest for unit tests.
+  - Playwright in its official Docker image, so the host needs only Docker.
+- **Decided by:** proposed by Claude. River was added with D2.
+
+## D16. No authentication
+
+- **Decision:** a single-tenant demo, with no authentication or authorisation.
+- **Why:** It is outside the case's scope, and time goes to the graded core.
+- **Consequences:**
+  - It goes into README "Known limitations" when the README is written.
+  - Production would need authentication, an approver role and an audit trail
+    of who approved.
+- **Decided by:** proposed by Claude and not contested.
