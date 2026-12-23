@@ -531,6 +531,16 @@ func TestCreateValidatesAndSanitisesTheBrief(t *testing.T) {
 		t.Errorf("new campaign %+v", c)
 	}
 
+	// Invisible characters that could smuggle instructions are stripped;
+	// a zero-width joiner (needed by emoji) and Turkish letters stay.
+	c2, err := e.svc.Create(ctx, "a\u200bb\u202ec\U000E0041d\ufeffe 👩\u200d💻 İş")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "abcde 👩\u200d💻 İş"; c2.Brief != want {
+		t.Errorf("brief %q, want %q", c2.Brief, want)
+	}
+
 	got, err := e.svc.Get(ctx, c.ID)
 	if err != nil || got.Brief != c.Brief {
 		t.Errorf("get: %+v, %v", got, err)
@@ -542,7 +552,7 @@ func TestCreateValidatesAndSanitisesTheBrief(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(list) != 2 {
-		t.Errorf("list has %d campaigns, want 2", len(list))
+	if len(list) != 3 {
+		t.Errorf("list has %d campaigns, want 3", len(list))
 	}
 }

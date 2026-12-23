@@ -104,20 +104,36 @@ func notFound() error { return fmt.Errorf("campaign %w", ErrNotFound) }
 
 // --- create, read, list -----------------------------------------------------
 
-// SanitizeBrief removes control characters other than newline and tab and
-// trims surrounding whitespace (architecture §5).
+// SanitizeBrief removes control characters other than newline and tab,
+// plus the invisible characters that can hide instructions from the
+// marketer while the model still reads them (Unicode tag characters,
+// bidirectional overrides, zero-width space, word joiner, byte-order mark),
+// and trims surrounding whitespace (architecture §5, §7.5). Zero-width
+// joiners stay: emoji and several scripts need them.
 func SanitizeBrief(s string) string {
 	s = strings.ToValidUTF8(s, "\uFFFD")
 	s = strings.Map(func(r rune) rune {
 		if r == '\n' || r == '\t' {
 			return r
 		}
-		if unicode.IsControl(r) {
+		if unicode.IsControl(r) || isInvisibleFormat(r) {
 			return -1
 		}
 		return r
 	}, s)
 	return strings.TrimSpace(s)
+}
+
+func isInvisibleFormat(r rune) bool {
+	switch {
+	case r == 0x200B || r == 0x2060 || r == 0xFEFF: // zero-width space, word joiner, BOM
+		return true
+	case r >= 0x202A && r <= 0x202E, r >= 0x2066 && r <= 0x2069: // bidi embeddings, overrides, isolates
+		return true
+	case r >= 0xE0000 && r <= 0xE007F: // tag characters ("ASCII smuggling")
+		return true
+	}
+	return false
 }
 
 func validateBrief(brief string) validation.Errors {
