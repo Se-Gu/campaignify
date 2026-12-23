@@ -44,7 +44,7 @@ CTX = "[redacted: environment context unrelated to this project]"
 KEEP = {
     "user", "assistant", "last-prompt", "ai-title", "queue-operation",
     "tools-used", "call-started", "file-history-snapshot",
-    "file-history-delta", "cost-state", "atis-latch",
+    "file-history-delta", "cost-state", "atis-latch", "mode",
 }
 # Raw API request copies (system prompt, tool definitions, duplicated
 # messages): payload dropped, record kept as a stub.
@@ -74,6 +74,8 @@ ATTACH_REDACT = {
     "credential_org",
     # Text injected by a user-level hook (not defined in this repo).
     "hook_additional_context",
+    # Harness nudge to post a progress note; generic text, redacted anyway.
+    "silent_turn_reminder",
 }
 # Kept only for files and skills inside the repo (or bundled with Claude Code).
 ATTACH_SPECIAL = {"instructions", "session_context", "compact_file_reference", "invoked_skills",
