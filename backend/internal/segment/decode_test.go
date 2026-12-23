@@ -157,3 +157,25 @@ func TestDecodeReportsEveryShapeError(t *testing.T) {
 		}
 	}
 }
+
+// The validator's errors are exactly the frozen fixture's fields for the
+// same mistakes, so the API example and the code cannot drift apart.
+func TestErrorsMatchTheValidationFixture(t *testing.T) {
+	raw, err := os.ReadFile("../../../contracts/fixtures/http/error-validation-segment.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Error struct {
+			Fields validation.Errors `json:"fields"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	bad := strings.NewReplacer(`["İstanbul"]`, `["Istanbul"]`, `"count": 1, "in_the_last_days": 30`, `"count": 1, "in_the_last_days": 400`).Replace(sampleJSON)
+	_, errs := segment.NewEngine().Decode([]byte(bad))
+	if !reflect.DeepEqual(errs, doc.Error.Fields) {
+		t.Fatalf("errors:\n got %#v\nwant %#v", errs, doc.Error.Fields)
+	}
+}
