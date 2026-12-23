@@ -64,17 +64,22 @@ Current state, kept up to date as each wave lands:
 - **Validation:** segment rules and copy are fully validated in code (copy:
   placeholders, worst-case length in code points, URL allowlist, control
   characters, strict JSON).
-- **Delivery:** happy path only. No rate limiter, no retries or provider fault
-  handling, no `Retry-After`, no consent re-check at send time. A send that
-  fails stays `sending`, and its campaign never completes.
-- **Mock provider:** no faults yet.
+- **Delivery:** at-least-once attempts with one idempotency key per message;
+  exactly-once over a network is impossible, so the provider's idempotency is
+  what keeps a message from arriving twice. Under sustained 429s the whole
+  channel pauses for each `Retry-After`, so throughput drops sharply: with
+  2% of requests throttled at 1.5 s, 5,384 messages took about 5 minutes
+  instead of about 32 s. Retried and snoozed jobs resume on River's
+  scheduler tick, not at the exact moment. While waiting for a rate-limit
+  token a message shows as `sending`.
 - **UI:** the counters show the worst case next to the template length,
   which reads oddly when the worst case is shorter (a long fallback with
   short real names). Discarding unsaved edits asks through the browser's
   `confirm` dialog. The preview shows plain text, not the rendered email
   HTML. In `npm run dev` fixture mode every edit returns the same fixture
   campaign, so edits appear not to stick there (the real stack is fine).
-- **Operations:** no `/metrics` endpoint yet; `/readyz` checks Postgres only.
+- **Operations:** no `/metrics` endpoint on the api yet (Wave 6); the
+  worker's `/readyz` checks Postgres and Valkey.
 - **Seed:** a volume seeded before Wave 2 holds the old 30-user seed; run
   `docker compose down -v` once to get the 5,000-user seed.
 - **No authentication** (D16): anyone who can reach the app can approve a

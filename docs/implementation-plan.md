@@ -942,6 +942,26 @@ Every-gate steps, plus:
 - the suite was red before the merge and is green after it;
 - any test that exposes a bug in another package is fixed in that package.
 
+**Gate 5 result.** Before the wave, the main session fixed the limiter's
+constructor (`ratelimit.New`) so the worker and the suite could wire it in
+parallel. All four branches passed wave-check and their own tests first
+time; mutation-checked: burst = rate made the ceiling test fail (189 grants in
+a second). The reliability suite failed 7 of 9 tests against the skeleton
+and passed after the merge, twice. Fixed at the gate:
+
+- the worker let `net/http` resend dropped requests on its own (D23);
+- the suite's consent-while-retrying test waited for a state the rate limit
+  never allows (all messages retrying at once).
+
+On a clean stack with two worker containers, 5,384 messages completed under
+default and harsh faults with 0 duplicates and a peak of at most 92/s
+(D23). UI walk passed.
+
+**Carried into later cards:**
+
+- `W6-backend`: a metric for limiter-down snoozes; `queue_depth`.
+- `W7-web-polish`: a message waiting for a token shows as `sending`.
+
 ## 9. Wave 6 · F5: live status, metrics, health
 
 ### W6-backend

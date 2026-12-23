@@ -61,9 +61,16 @@ updated.
   - River's unique-job guard expires with completed-job retention (24 h by
     default), so it is not relied on. The `UNIQUE` constraint on `messages` is
     the guarantee.
-  - Retry maths is tested as our own functions. River v0.51.3 also has a
-    test-only time generator (`Config.Test.Time`). Wave 5 checks whether it
-    drives retry and snooze scheduling before any test relies on it.
+  - Retry maths is tested as our own functions (`NextRetry` on the injected
+    clock and random source). River v0.51.3's test time generator
+    (`Config.Test.Time`) was checked in Wave 5: its documentation promises
+    only in-process timing maths and stubbed timestamps, not the scheduling
+    of retries and snoozes, and its stub lives in an unpinned module. No test
+    relies on it. Tests call the worker directly for retry and snooze paths,
+    and use a real client with millisecond backoffs where a job must finish.
+  - Snoozed and retried jobs come back on River's scheduler tick, not at the
+    exact moment, which adds idle time after short pauses (measured at
+    Gate 5, below).
   - Open-source River has no rate limit, hence D4.
 - **Decided by:** the user. Claude checked River's docs in response to the
   user's question and withdrew its recommendation of a hand-rolled queue.
@@ -497,3 +504,39 @@ Three changes to the Wave 0 contracts, found while merging Wave 1.
   failed, and the concurrent test still held through the constraint).
 - **Decided by:** proposed by the W4-backend agent; checked and accepted by
   Claude at Gate 4.
+
+## D23. Delivery details settled in Wave 5
+
+- **Context:** the Wave 5 worker had to fix several details the architecture
+  left open, and the gate found one transport behaviour that broke a rule.
+- **Decisions:**
+  - **No transparent HTTP resends.** Go's `http.Transport` resends a request
+    carrying an `Idempotency-Key` when a reused connection dies before any
+    response. That resend skipped the rate limiter and the backoff, and hid
+    the ambiguous outcome. The worker clears `GetBody`, so the error reaches
+    the classifier and River retries with the same key. Found at Gate 5 by
+    the accept-then-drop test (one attempt seen where two were expected).
+  - **Order of checks:** pause, then `sending`, then a limiter token, then
+    the pause again, then consent and address, then render and POST. Consent
+    is checked after the token so a revocation during the wait is honoured.
+  - **Drop reasons:** `consent_revoked` (no consent or no user) and
+    `address_invalid`.
+  - **Ambiguity note:** a message that ends `failed` after an error that came
+    after the request was written records "the provider may have accepted
+    the message".
+  - **Abandoned messages:** a finalise pass fails non-final messages whose
+    River job is discarded or cancelled with no live job, so a worker killed
+    on the last attempt cannot leave a campaign unfinished.
+  - **Limiter down:** the job snoozes 2 s without using an attempt, bounded
+    by the deadline (fail closed, never send unpaced).
+- **Measured at Gate 5** (two worker containers, 5,384 messages):
+  - default faults (2% 5xx, 0.2% 429, 0.5% drops): completed in 90 s, peak
+    91/92 per second, 0 rate violations, 0 duplicates;
+  - harsh faults (5% 5xx, 2% 429 at 1.5 s, 3% drops): completed in about
+    5 minutes, peak 89/88, 0 violations, 0 duplicates.
+- **Consequences:** a shared pause per 429 is the safe reading of
+  `Retry-After` but costs throughput when 429s are frequent. The next step
+  past this would be to pause only for the provider's stated window per
+  channel with a cap on overlapping pauses, or to adapt the rate down.
+- **Decided by:** proposed by the W5-delivery agent; the transport fix by
+  Claude at Gate 5.

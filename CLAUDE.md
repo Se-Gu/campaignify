@@ -26,7 +26,10 @@ at once. Never run npm on the host; it runs only in containers.
 - `backend/internal/`: `platform` (config, clock, logs, metrics, health),
   `store` (pgx, migrations, transactions), `testenv` (per-test database and
   Valkey prefix), domain packages (`segment`, `content`, `llm`, `generation`,
-  `campaign`, `ratelimit`), and the HTTP layer `httpapi`.
+  `campaign`, `delivery`, `ratelimit`, `mockprovider`), and the HTTP layer
+  `httpapi`.
+- `backend/test/reliability/`: end-to-end delivery suite (three workers,
+  faults, provider as the oracle); `make test-go PKG=./test/reliability/...`.
 - `contracts/fixtures/`: frozen HTTP/SSE examples and content golden vectors.
   `docs/api.md` describes them; `web/src/api/types.ts` mirrors the DTOs.
 - `web/`: Vue 3 + TypeScript; `web/vite-plugins/fixtures.ts` serves the API
