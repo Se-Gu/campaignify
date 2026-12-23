@@ -399,3 +399,25 @@ Three changes to the Wave 0 contracts, found while merging Wave 1.
     constraint, so this key matches what "the same message" means.
 - **Decided by:** proposed by Claude at Gate 1; approved by the user.
 
+
+## D18. The seed keeps its age by shifting events to an anchor
+
+- **Context:** time-window rules ("viewed in the last 7 days") need events
+  dated relative to now. A seed written once on a long-lived volume ages, and
+  the demo audience shrinks to nothing.
+- **Decision:** the seed writes one anchor event (user 1,
+  `product_detail_page_view`, product `SEED-ANCHOR`) at the seed time. Each
+  later `setup` run inserts nothing and moves every event forward by
+  now − anchor, in one transaction, as an exact microsecond interval (no DST
+  drift). Data the seed did not write (no anchor) is left alone and logged.
+- **Alternatives:** reseed on every start (drops campaigns and messages that
+  point at users); store events as offsets and compute dates in queries (the
+  segment compiler would need a special case for seed data).
+- **Why:** one UPDATE keeps the data's shape and every foreign key, and the
+  compiler stays unaware of seeding.
+- **Consequences:** birthdays and `created_at` are not shifted, so ages move
+  by a year per real year, which is harmless for a demo. A volume seeded by
+  the Wave 1 seed has no anchor and needs `docker compose down -v` once. At
+  millions of events the UPDATE would be slow; a real system has real events
+  and no seed.
+- **Decided by:** proposed by the W2-seed agent, checked at Gate 2.

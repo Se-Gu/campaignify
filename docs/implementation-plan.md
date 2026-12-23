@@ -605,6 +605,29 @@ requests so the duplicate oracle counts only one message under two keys.
   - the card renders every fixture case;
   - every state is covered.
 
+### Gate 2
+
+Every-gate steps. Results: all four branches passed `make check` and their
+tests; after the merge `make test` was green (Go packages, web 98, e2e 1). A
+clean `docker compose up` seeded 5,000 users; five briefs through the API and
+one through the UI gave plausible audiences, and the injection brief produced
+only allowed fields with its asks listed as unsupported.
+
+Fixed at the gate: the SDK sends the key as `Authorization: Bearer` (the
+agent's test expected `X-Api-Key`), and Vue dropped the space before a
+condition's time window in the segment chips.
+
+**Carried into later cards:**
+
+- `W3-content`: the content decoder still matches field names
+  case-insensitively; give it the same strict decoding as `segment`.
+- `W3-llm-content`: `Stream` returns `ErrStreamNotBuilt`; build it on the
+  stable Messages endpoint (no server-side refusal fallback, as for segments).
+- `W7-eval` / `W7-web-polish`: the keyword mock reads a brief with no
+  audience as "purchased at least 0 times in the last 365 days", which is
+  correct but reads oddly; and keyword matching has false hits (a product
+  name containing a city name). Cover both in eval cases.
+
 ## 6. Wave 3 · F2: streamed copy within limits, with placeholders
 
 ### W3-content
@@ -632,7 +655,9 @@ requests so the duplicate oracle counts only one message under two keys.
   - every content golden vector;
   - a negative case for every rule;
   - a fuzz test of the renderer: it never panics and escaping always holds;
-  - the 409 path.
+  - the 409 path;
+  - strict decoding: exact field names, duplicate keys, unknown fields
+    (found at Gate 2).
 
 ### W3-llm-content
 

@@ -46,20 +46,24 @@ alternatives weighed: [DECISIONS.md](DECISIONS.md). API: [docs/api.md](docs/api.
 
 ## Real Claude API
 
-Not tried yet. The Anthropic client is built in a later wave; until then
-setting `ANTHROPIC_API_KEY` makes the api refuse to start rather than fall
-back to the mock silently.
+Not tried yet. With `ANTHROPIC_API_KEY` set, segment generation uses the
+Anthropic client (structured output, stop-reason checks, repair loop), but it
+has only been exercised against a local fake server in tests. Copy streaming
+is built in Wave 3; until then a keyed run fails the copy step with an error
+instead of falling back to the mock.
 
 ## Known limitations
 
 Current state, kept up to date as each wave lands:
 
-- **LLM:** the mock returns the same rule and copy whatever the brief says.
-  No Anthropic client yet, no repair loop for invalid model output, and no
-  eval set.
-- **Validation:** copy is checked for length in code points only (no worst-case
-  placeholder length, URL allowlist or control characters yet). JSON field
-  names are matched case-insensitively, so `"Segment_Name"` is accepted.
+- **LLM:** the mock segment planner matches keywords (cities, gender, ages,
+  events in Turkish and English), so it misreads briefs a model would not
+  (a brief that names no audience gets "purchased at least 0 times in the
+  last 365 days", which reads oddly). Copy is still a fixed mock. No eval set.
+- **Validation:** segment rules are fully validated. Copy is checked for length
+  in code points only (no worst-case placeholder length, URL allowlist or
+  control characters yet), and its JSON field names are still matched
+  case-insensitively.
 - **Delivery:** happy path only. No rate limiter, no retries or provider fault
   handling, no `Retry-After`, no consent re-check at send time. A send that
   fails stays `sending`, and its campaign never completes.
@@ -67,8 +71,7 @@ Current state, kept up to date as each wave lands:
 - **UI:** no editing, preview or group builder yet; copy counters count the
   template, not the worst case with placeholders filled in.
 - **Operations:** no `/metrics` endpoint yet; `/readyz` checks Postgres only.
-- **Seed:** runs only on an empty database, and its events are dated from that
-  first run, so on a long-lived volume the "last 30 days" audience shrinks.
-  `docker compose down -v` resets it.
+- **Seed:** a volume seeded before Wave 2 holds the old 30-user seed; run
+  `docker compose down -v` once to get the 5,000-user seed.
 - **No authentication** (D16): anyone who can reach the app can approve a
   campaign.
