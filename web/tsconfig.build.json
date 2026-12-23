@@ -1,0 +1,6 @@
+{
+  // The image build checks only the app code (no tests, no e2e).
+  "extends": "./tsconfig.json",
+  "include": ["env.d.ts", "src/**/*.ts", "src/**/*.vue"],
+  "exclude": ["src/**/*.spec.ts", "src/**/*.test.ts", "src/**/__tests__/**"]
+}
