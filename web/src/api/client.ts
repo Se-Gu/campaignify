@@ -11,8 +11,11 @@ import {
   type ContentDoneEvent,
   type ContentErrorEvent,
   type ContentResetEvent,
+  type Content,
   type ErrorBody,
   type ErrorResponse,
+  type PreviewResponse,
+  type Rule,
   type SegmentSchema,
 } from './types.ts'
 import { readSseStream } from './sse.ts'
@@ -118,6 +121,29 @@ export function approveCampaign(id: string, version: number): Promise<ApproveRes
     method: 'POST',
     body: JSON.stringify({ version }),
   })
+}
+
+/**
+ * Saves the group builder's whole rule. 200: the recounted campaign. 422
+ * validation_failed carries `fields` with paths into the rule; 409
+ * not_editable after approval.
+ */
+export function updateSegment(id: string, rule: Rule): Promise<CampaignResponse> {
+  return requestJson(`${campaignPath(id)}/segment`, { method: 'PUT', body: JSON.stringify(rule) })
+}
+
+/**
+ * Saves edited copy through the server's validator. 200: the campaign, with
+ * the version bumped. 422 validation_failed carries `fields` whose paths are
+ * "sms", "email_subject" or "email_body".
+ */
+export function updateContent(id: string, content: Content): Promise<CampaignResponse> {
+  return requestJson(`${campaignPath(id)}/content`, { method: 'PUT', body: JSON.stringify(content) })
+}
+
+/** The copy rendered for up to `n` real recipients (409 while there is no segment or no copy yet). */
+export function getPreview(id: string, n: number, signal?: AbortSignal): Promise<PreviewResponse> {
+  return requestJson(`${campaignPath(id)}/preview?n=${encodeURIComponent(String(n))}`, { signal })
 }
 
 /** The progress stream's URL, for EventSource (docs/api.md, Progress stream). */

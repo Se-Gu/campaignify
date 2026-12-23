@@ -11,11 +11,22 @@ import {
   createCampaign,
   generateSegment,
   getCampaign,
+  getPreview,
   isAbortError,
   streamContent,
   toErrorBody,
+  updateContent,
+  updateSegment,
 } from '../api/client.ts'
-import type { ApproveResponse, CampaignResponse, ErrorBody } from '../api/types.ts'
+import type {
+  ApproveResponse,
+  CampaignResponse,
+  Content,
+  ErrorBody,
+  PreviewResponse,
+  Rule,
+} from '../api/types.ts'
+import { describeChanges } from './changes.ts'
 import { initialContentState, reduceContent, type ContentStreamState } from './contentStream.ts'
 
 interface Step {
@@ -25,13 +36,32 @@ interface Step {
 
 const idle = (): Step => ({ loading: false, error: null })
 
+/** How many recipients the preview renders. */
+export const PREVIEW_SAMPLES = 3
+
+/** An approval refused because the campaign changed after it was reviewed. */
+export interface ApproveConflict {
+  /** the version the marketer approved */
+  reviewed: number
+  /** the version the server has now, already loaded on screen */
+  current: number
+  /** what differs, in words (describeChanges) */
+  changes: string[]
+}
+
 interface ComposerState {
   campaign: CampaignResponse | null
   load: Step
   create: Step
   segment: Step
+  /** saving the group builder's rule (PUT …/segment); error.fields are the 422 field errors */
+  segmentSave: Step
   content: Step & { stream: ContentStreamState | null }
-  approve: Step & { result: ApproveResponse | null }
+  /** saving edited copy (PUT …/content); error.fields are the 422 field errors */
+  contentSave: Step
+  /** the copy rendered for sample recipients; `data` is kept while a refresh loads */
+  preview: Step & { data: PreviewResponse | null; version: number | null }
+  approve: Step & { result: ApproveResponse | null; conflict: ApproveConflict | null }
 }
 
 const state = reactive<ComposerState>({
@@ -39,17 +69,28 @@ const state = reactive<ComposerState>({
   load: idle(),
   create: idle(),
   segment: idle(),
+  segmentSave: idle(),
   content: { ...idle(), stream: null },
-  approve: { ...idle(), result: null },
+  contentSave: idle(),
+  preview: { ...idle(), data: null, version: null },
+  approve: { ...idle(), result: null, conflict: null },
 })
 
 let contentAbort: AbortController | null = null
 let loadAbort: AbortController | null = null
+let previewAbort: AbortController | null = null
 /** bumped by reset(): results of requests started before it are dropped */
 let generation = 0
 
 function busy(): boolean {
-  return state.create.loading || state.segment.loading || state.content.loading || state.approve.loading
+  return (
+    state.create.loading ||
+    state.segment.loading ||
+    state.segmentSave.loading ||
+    state.content.loading ||
+    state.contentSave.loading ||
+    state.approve.loading
+  )
 }
 
 /** Cancels whatever is in flight and starts an empty composer. */
@@ -59,12 +100,17 @@ function reset() {
   contentAbort = null
   loadAbort?.abort()
   loadAbort = null
+  previewAbort?.abort()
+  previewAbort = null
   state.campaign = null
   state.load = idle()
   state.create = idle()
   state.segment = idle()
+  state.segmentSave = idle()
   state.content = { ...idle(), stream: null }
-  state.approve = { ...idle(), result: null }
+  state.contentSave = idle()
+  state.preview = { ...idle(), data: null, version: null }
+  state.approve = { ...idle(), result: null, conflict: null }
 }
 
 /**
@@ -87,7 +133,7 @@ async function loadCampaign(id: string, force = false) {
     if (!busy()) {
       state.campaign = c
       // An approval error was about the version we had; this one is new.
-      if (force) state.approve = { ...idle(), result: null }
+      if (force) state.approve = { ...idle(), result: null, conflict: null }
     }
     state.load = idle()
   } catch (err) {
@@ -182,25 +228,146 @@ function cancelContent() {
 }
 
 /**
- * Approves the version on screen. Safe to call twice: a second call while the
- * first is in flight does nothing, and the server answers a repeated approval
- * of the same version with the same body.
+ * Approves `version`, the one the marketer reviewed (the button shows it).
+ * Safe to call twice: a second call while the first is in flight does
+ * nothing, and the server answers a repeated approval of the same version
+ * with the same body.
+ *
+ * On version_conflict nothing was approved: the current campaign is loaded
+ * and `approve.conflict` says what changed since the review.
  */
-async function approve(): Promise<ApproveResponse | null> {
+async function approve(version?: number): Promise<ApproveResponse | null> {
   const c = state.campaign
   if (c === null || state.approve.loading || state.approve.result !== null) return null
+  const reviewed = version ?? c.version
   const gen = generation
-  state.approve = { loading: true, error: null, result: null }
+  state.approve = { loading: true, error: null, result: null, conflict: null }
   try {
-    const result = await approveCampaign(c.id, c.version)
+    const result = await approveCampaign(c.id, reviewed)
     if (gen !== generation) return null
-    state.approve = { loading: false, error: null, result }
+    state.approve = { loading: false, error: null, result, conflict: null }
     return result
   } catch (err) {
     if (gen !== generation) return null
-    state.approve = { loading: false, error: toErrorBody(err), result: null }
+    const error = toErrorBody(err)
+    if (error.code === 'version_conflict') {
+      await reloadAfterConflict(c, reviewed, error, gen)
+    } else {
+      state.approve = { loading: false, error, result: null, conflict: null }
+    }
     return null
   }
+}
+
+/** Keeps approve.loading set until the fresh campaign is in, so a click cannot slip in between. */
+async function reloadAfterConflict(before: CampaignResponse, reviewed: number, error: ErrorBody, gen: number) {
+  try {
+    const fresh = await getCampaign(before.id)
+    if (gen !== generation) return
+    state.campaign = fresh
+    state.approve = {
+      loading: false,
+      error,
+      result: null,
+      conflict: { reviewed, current: fresh.version, changes: describeChanges(before, fresh) },
+    }
+  } catch {
+    if (gen !== generation) return
+    // The reload failed: the error stays, and its retry reloads.
+    state.approve = { loading: false, error, result: null, conflict: null }
+  }
+}
+
+/** Replaces the campaign with the server's answer to an edit; what was said about the old version no longer applies. */
+function adoptEdit(updated: CampaignResponse) {
+  state.campaign = updated
+  state.approve = { ...idle(), result: null, conflict: null }
+  state.segment = idle()
+}
+
+/**
+ * Saves the group builder's rule. True on success (the campaign, recounted,
+ * replaces the old one). On 422 the field errors are in segmentSave.error.
+ */
+async function saveSegment(rule: Rule): Promise<boolean> {
+  const c = state.campaign
+  if (c === null || busy()) return false
+  const gen = generation
+  state.segmentSave = { loading: true, error: null }
+  try {
+    const updated = await updateSegment(c.id, rule)
+    if (gen !== generation) return false
+    adoptEdit(updated)
+    state.segmentSave = idle()
+    return true
+  } catch (err) {
+    if (gen !== generation) return false
+    state.segmentSave = { loading: false, error: toErrorBody(err) }
+    return false
+  }
+}
+
+/** Saves edited copy. True on success; on 422 the field errors are in contentSave.error. */
+async function saveContent(content: Content): Promise<boolean> {
+  const c = state.campaign
+  if (c === null || busy()) return false
+  const gen = generation
+  state.contentSave = { loading: true, error: null }
+  try {
+    const updated = await updateContent(c.id, content)
+    if (gen !== generation) return false
+    adoptEdit(updated)
+    state.content.stream = null // the saved copy shows, not the last stream
+    state.content.error = null
+    state.contentSave = idle()
+    return true
+  } catch (err) {
+    if (gen !== generation) return false
+    state.contentSave = { loading: false, error: toErrorBody(err) }
+    return false
+  }
+}
+
+function clearSegmentSaveError() {
+  if (!state.segmentSave.loading) state.segmentSave = idle()
+}
+
+function clearContentSaveError() {
+  if (!state.contentSave.loading) state.contentSave = idle()
+}
+
+/**
+ * Renders the saved copy for sample recipients. A refresh replaces an
+ * earlier one in flight; the old preview stays on screen (marked loading)
+ * until the new one arrives.
+ */
+async function loadPreview() {
+  const c = state.campaign
+  if (c === null || c.segment === null || c.content === null) {
+    clearPreview()
+    return
+  }
+  previewAbort?.abort()
+  const ctrl = new AbortController()
+  previewAbort = ctrl
+  const gen = generation
+  state.preview = { loading: true, error: null, data: state.preview.data, version: state.preview.version }
+  try {
+    const data = await getPreview(c.id, PREVIEW_SAMPLES, ctrl.signal)
+    if (gen !== generation || ctrl.signal.aborted) return
+    state.preview = { loading: false, error: null, data, version: c.version }
+  } catch (err) {
+    if (isAbortError(err) || gen !== generation || ctrl.signal.aborted) return
+    state.preview = { loading: false, error: toErrorBody(err), data: null, version: null }
+  } finally {
+    if (previewAbort === ctrl) previewAbort = null
+  }
+}
+
+function clearPreview() {
+  previewAbort?.abort()
+  previewAbort = null
+  state.preview = { ...idle(), data: null, version: null }
 }
 
 export function useComposer() {
@@ -213,6 +380,12 @@ export function useComposer() {
     runSegment,
     runContent,
     cancelContent,
+    saveSegment,
+    saveContent,
+    clearSegmentSaveError,
+    clearContentSaveError,
+    loadPreview,
+    clearPreview,
     approve,
   }
 }
