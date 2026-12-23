@@ -25,8 +25,9 @@ endef
 RUN_GO  := PKG='$(PKG)' $(TEST_COMPOSE) run --rm gotest
 RUN_WEB := $(TEST_COMPOSE) run --rm webtest
 # Pull the Playwright image (about 2 GB) before anything starts, so a slow
-# first pull shows progress and a failed one exits non-zero at once.
-RUN_E2E := $(TEST_COMPOSE) pull e2e && $(TEST_COMPOSE) build $(APP_SERVICES) && $(TEST_COMPOSE) run --rm e2e
+# first pull shows progress and a failed one exits non-zero at once. Only when
+# missing: later runs need no registry access.
+RUN_E2E := $(TEST_COMPOSE) pull --policy missing e2e && $(TEST_COMPOSE) build $(APP_SERVICES) && $(TEST_COMPOSE) run --rm e2e
 
 .PHONY: up down test test-go test-web e2e eval
 
