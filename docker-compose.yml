@@ -1,0 +1,113 @@
+# The whole app: `docker compose up --build` (or `make up`). Needs no .env:
+# without ANTHROPIC_API_KEY the api uses the mock LLM. Only `web` publishes a
+# host port (WEB_PORT, default 8080); everything else stays on the Compose network.
+
+x-backend: &backend
+  build:
+    context: ./backend
+  restart: unless-stopped
+  environment: &backend-env
+    DATABASE_URL: postgres://campaignify:campaignify@postgres:5432/campaignify?sslmode=disable
+    VALKEY_ADDR: valkey:6379
+    PROVIDER_URL: http://mockprovider:8090
+
+x-healthcheck: &healthcheck
+  interval: 10s
+  timeout: 3s
+  retries: 5
+  start_period: 30s
+  start_interval: 1s
+
+services:
+  postgres:
+    image: postgres:19.0-alpine3.25
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: campaignify
+      POSTGRES_PASSWORD: campaignify
+      POSTGRES_DB: campaignify
+    volumes:
+      # Postgres 18+ images keep PGDATA under /var/lib/postgresql/<major>/docker.
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD-SHELL", "pg_isready -U campaignify -d campaignify"]
+
+  valkey:
+    image: valkey/valkey:9.2.2-alpine3.25
+    restart: unless-stopped
+    # Rate-limit tokens and pauses only: nothing worth persisting (architecture §2).
+    command: ["valkey-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "valkey-cli", "ping"]
+
+  setup:
+    <<: *backend
+    restart: "no"
+    command: ["/app/setup"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  mockprovider:
+    <<: *backend
+    command: ["/app/mockprovider"]
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8090/healthz"]
+
+  api:
+    <<: *backend
+    command: ["/app/api"]
+    environment:
+      <<: *backend-env
+      # Passed through from the host only when set; absent means the mock LLM.
+      ANTHROPIC_API_KEY:
+      ANTHROPIC_MODEL:
+      ANTHROPIC_EFFORT:
+      LLM_PROVIDER:
+    depends_on:
+      setup:
+        condition: service_completed_successfully
+      valkey:
+        condition: service_healthy
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+
+  worker:
+    <<: *backend
+    command: ["/app/worker"]
+    # Two replicas, so the multi-worker guarantees run in the normal demo too (D15).
+    deploy:
+      replicas: 2
+    # No LLM variables: the worker never talks to the model (architecture §2).
+    environment:
+      <<: *backend-env
+    depends_on:
+      setup:
+        condition: service_completed_successfully
+      valkey:
+        condition: service_healthy
+      mockprovider:
+        condition: service_healthy
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8081/healthz"]
+
+  web:
+    build:
+      context: ./web
+    restart: unless-stopped
+    ports:
+      - "${WEB_PORT:-8080}:80"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/healthz"]
+
+volumes:
+  pgdata:

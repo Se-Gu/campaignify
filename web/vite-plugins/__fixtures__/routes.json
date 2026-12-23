@@ -1,0 +1,8 @@
+{
+  "routes": [
+    { "method": "GET", "path": "/api/campaigns/new", "status": 200, "json": "http/campaign-new.json" },
+    { "method": "GET", "path": "/api/campaigns/:id", "status": 200, "json": "http/campaign.json" },
+    { "method": "POST", "path": "/api/campaigns", "status": 201, "json": "http/campaign.json" },
+    { "method": "POST", "path": "/api/campaigns/:id/content/generate", "status": 200, "sse": "sse/stream.sse", "event_delay_ms": 5 }
+  ]
+}

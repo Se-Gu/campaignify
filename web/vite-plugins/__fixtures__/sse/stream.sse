@@ -1,0 +1,10 @@
+event: delta
+data: {"text":"Hi"}
+
+event: delta
+data: {"text":" there"}
+
+
+
+event: done
+data: {}
