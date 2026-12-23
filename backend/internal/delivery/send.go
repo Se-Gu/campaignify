@@ -535,6 +535,13 @@ func (w *sendWorker) post(ctx context.Context, path string, key uuid.UUID, paylo
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set(providerapi.HeaderIdempotencyKey, key.String())
+	// net/http silently resends a request that carries an Idempotency-Key
+	// when a reused connection dies before any response, if it can rebuild
+	// the body. That resend would skip the rate limiter and hide the
+	// ambiguous outcome from the classifier. Without GetBody the transport
+	// returns the error instead, and River retries with the same key after a
+	// fresh token (found at Gate 5).
+	req.GetBody = nil
 
 	resp, err := w.d.HTTP.Do(req)
 	if err != nil {
