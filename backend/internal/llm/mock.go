@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -17,19 +18,12 @@ const MockModel = "mock"
 // roughly the size of a real text delta.
 const mockChunkRunes = 18
 
-// Wave 1 mock: whatever the brief, it answers with one fixed, valid output
-// per task, written for the case's sample brief ("İstanbul'da son 30 günde
-// sepete ürün ekleyip satın almayan kullanıcılara %20 indirim"). The output
-// is raw JSON text, so callers run their real decoding and validation on it.
-// The keyword planner and scripted faults come later (architecture §7.6).
+// The segment output comes from the keyword planner (mock_segment.go). The
+// copy is still one fixed, valid output written for the case's sample brief
+// ("İstanbul'da son 30 günde sepete ürün ekleyip satın almayan kullanıcılara
+// %20 indirim"); templates in the brief's language come with Wave 3. Both
+// are raw JSON text, so callers run their real decoding and validation.
 const (
-	mockSegmentJSON = `{"segment_name":"İstanbul sepeti terk edenler","groups_operator":"and","groups":[{"operator":"and","conditions":[` +
-		`{"type":"attribute_text","attribute":"city","operator":"is","values":["İstanbul"]},` +
-		`{"type":"event","event":"item_added_to_cart","count_operator":"gte","count":1,"in_the_last_days":30},` +
-		`{"type":"event","event":"purchase","count_operator":"eq","count":0,"in_the_last_days":30}]}],` +
-		`"assumptions":["\"Sepete ürün ekleyip satın almayan\" was read as: added to cart at least once and purchased nothing, both in the last 30 days."],` +
-		`"unsupported":[]}`
-
 	mockContentJSON = `{"sms":"{{first_name|Değerli müşterimiz}}, sepetindeki ürünler seni bekliyor! Bugüne özel %20 indirimle siparişini tamamla.",` +
 		`"email_subject":"{{first_name|Merhaba}}, sepetin için %20 indirim seni bekliyor",` +
 		`"email_body":"Merhaba {{first_name|değerli müşterimiz}},\n\nSepetine eklediğin ürünler hâlâ seni bekliyor. Bugüne özel %20 indirimle siparişini tamamlayabilirsin.\n\nİndirim ödeme adımında otomatik olarak uygulanır.\n\nSevgiler,\nMağaza ekibi"}`
@@ -37,10 +31,15 @@ const (
 
 // Mock is the in-process Client used when no API key is set and in every
 // test. Its pacing goes through the injected clock, so tests with a
-// FakeClock run instantly.
+// FakeClock run instantly. Tests can script the next calls' outputs and
+// faults with Script (mock_script.go); it is safe for concurrent use.
 type Mock struct {
 	clock platform.Clock
 	delay time.Duration
+
+	mu       sync.Mutex
+	script   []Step
+	requests []Request
 }
 
 var _ Client = (*Mock)(nil)
@@ -54,44 +53,84 @@ func NewMock(clock platform.Clock, chunkDelay time.Duration) *Mock {
 func (m *Mock) Model() string { return MockModel }
 
 func (m *Mock) Complete(ctx context.Context, req Request) (Response, error) {
-	text, err := mockOutput(req)
+	step, err := m.begin(req)
 	if err != nil {
 		return Response{}, err
 	}
 	if err := ctx.Err(); err != nil {
 		return Response{}, err
 	}
-	return Response{Text: text, Model: MockModel, Usage: mockUsage(req, text)}, nil
+	switch step.Fault {
+	case FaultTimeout:
+		return Response{}, errMockTimeout
+	case FaultRefusal, FaultMaxTokens:
+		return Response{}, step.stopError(req)
+	}
+	return Response{Text: step.Text, Model: MockModel, Usage: mockUsage(req, step.Text)}, nil
 }
 
 func (m *Mock) Stream(ctx context.Context, req Request) (Stream, error) {
-	text, err := mockOutput(req)
+	step, err := m.begin(req)
 	if err != nil {
 		return nil, err
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return &mockStream{
+	if step.Fault == FaultTimeout {
+		return nil, errMockTimeout
+	}
+	s := &mockStream{
 		ctx: ctx, clock: m.clock, delay: m.delay,
-		chunks: splitRunes(text, mockChunkRunes),
-		resp:   Response{Text: text, Model: MockModel, Usage: mockUsage(req, text)},
-	}, nil
+		chunks: splitRunes(step.Text, mockChunkRunes),
+		resp:   Response{Text: step.Text, Model: MockModel, Usage: mockUsage(req, step.Text)},
+	}
+	if step.Fault == FaultRefusal || step.Fault == FaultMaxTokens {
+		s.final = step.stopError(req)
+	}
+	return s, nil
 }
 
-// mockOutput checks the request the way the real API would reject it, then
-// picks the fixed output for the task.
-func mockOutput(req Request) (string, error) {
+// begin checks the request the way the real API would reject it, records
+// it, and returns what this call produces: the next scripted step, or the
+// default output for the task.
+func (m *Mock) begin(req Request) (Step, error) {
 	if n := len(req.Messages); n == 0 || req.Messages[n-1].Role != RoleUser {
-		return "", errors.New("llm mock: the last message must be the user's (no assistant prefill)")
+		return Step{}, errors.New("llm mock: the last message must be the user's (no assistant prefill)")
 	}
-	switch req.Task {
-	case TaskSegment:
-		return mockSegmentJSON, nil
-	case TaskContent:
-		return mockContentJSON, nil
+	if req.Task != TaskSegment && req.Task != TaskContent {
+		return Step{}, fmt.Errorf("llm mock: unknown task %q", req.Task)
 	}
-	return "", fmt.Errorf("llm mock: unknown task %q", req.Task)
+	m.mu.Lock()
+	m.requests = append(m.requests, cloneRequest(req))
+	var step Step
+	scripted := len(m.script) > 0
+	if scripted {
+		step, m.script = m.script[0], m.script[1:]
+	}
+	m.mu.Unlock()
+
+	if !scripted || (step.Text == "" && step.Fault != FaultInvalidJSON) {
+		step.Text = defaultOutput(req)
+	}
+	switch step.Fault {
+	case FaultInvalidJSON:
+		if step.Text == "" {
+			step.Text = mockInvalidJSON
+		}
+	case FaultRefusal, FaultMaxTokens:
+		// The partial output is a prefix: never complete, never to be parsed.
+		step.Text = string([]rune(step.Text)[:utf8.RuneCountInString(step.Text)/2])
+	}
+	return step, nil
+}
+
+// defaultOutput is what the mock answers when nothing is scripted.
+func defaultOutput(req Request) string {
+	if req.Task == TaskContent {
+		return mockContentJSON
+	}
+	return planSegment(briefOf(req))
 }
 
 // mockUsage estimates tokens at about four code points each.
@@ -130,6 +169,9 @@ type mockStream struct {
 	err    error
 	done   bool
 	resp   Response
+	// final is the error the stream ends with after its last chunk: a
+	// scripted refusal or max_tokens stop.
+	final error
 }
 
 func (s *mockStream) Next() bool {
@@ -141,7 +183,7 @@ func (s *mockStream) Next() bool {
 		return false
 	}
 	if s.next >= len(s.chunks) {
-		s.done = true
+		s.err, s.done = s.final, true
 		return false
 	}
 	if s.next > 0 && s.delay > 0 {
