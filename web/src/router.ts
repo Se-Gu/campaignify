@@ -13,7 +13,8 @@ export const routes: RouteRecordRaw[] = [
   { path: '/', name: 'campaigns', component: CampaignListView, meta: { title: 'Campaigns' } },
   // The list lives at "/"; people type "/campaigns" anyway.
   { path: '/campaigns', redirect: { name: 'campaigns' } },
-  { path: '/campaigns/new', name: 'campaign-new', component: ComposerView, meta: { title: 'New campaign' } },
+  // New campaigns start from the brief box on the home page.
+  { path: '/campaigns/new', name: 'campaign-new', redirect: { name: 'campaigns' } },
   { path: '/campaigns/:id', name: 'campaign', component: ComposerView, props: true, meta: { title: 'Campaign' } },
   {
     path: '/campaigns/:id/dashboard',
@@ -31,7 +32,7 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
   // The tab and screen readers announce where the user is.
   router.afterEach((to) => {
     const title = typeof to.meta.title === 'string' ? to.meta.title : null
-    document.title = title === null ? 'Campaign Composer' : `${title} · Campaign Composer`
+    document.title = title === null ? 'Campaignify' : `${title} · Campaignify`
   })
   return router
 }

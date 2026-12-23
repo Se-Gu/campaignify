@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Send } from '@lucide/vue'
 import { RouterLink, RouterView } from 'vue-router'
 
 // A same-page anchor would add a history entry the router then has to handle;
@@ -11,7 +12,14 @@ function skipToContent() {
 <template>
   <a href="#main" class="skip-link" @click.prevent="skipToContent">Skip to content</a>
   <header class="app-header">
-    <RouterLink to="/" class="app-name">Campaign Composer</RouterLink>
+    <RouterLink to="/" class="brand" aria-label="Campaignify, all campaigns">
+      <Send :size="24" :stroke-width="2.25" aria-hidden="true" />
+      <span>Campaignify</span>
+    </RouterLink>
+    <span class="divider" aria-hidden="true" />
+    <nav aria-label="Main">
+      <RouterLink to="/" class="nav-link">Campaigns</RouterLink>
+    </nav>
   </header>
   <main id="main" class="app-main" tabindex="-1">
     <RouterView />
@@ -21,22 +29,44 @@ function skipToContent() {
 <style>
 /* Shared tokens and base styles are in styles.css. */
 .app-header {
-  padding: var(--space-4) var(--space-5);
+  height: var(--header-height);
+  display: flex;
+  align-items: center;
+  gap: var(--space-5);
+  padding: 0 var(--space-5);
   border-bottom: 1px solid var(--line);
   background: var(--surface);
 }
-.app-name {
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-lg);
   font-weight: 700;
+  letter-spacing: -0.035em;
   color: var(--ink);
   text-decoration: none;
 }
-.app-name:hover {
-  color: var(--accent);
+.brand svg {
+  transform: translateY(1px);
+}
+.divider {
+  width: 1px;
+  height: 24px;
+  background: var(--line-strong);
+}
+.nav-link {
+  font-size: var(--text-md);
+  color: var(--ink);
+  text-decoration: none;
+}
+.nav-link:hover {
+  text-decoration: underline;
 }
 .app-main {
-  max-width: 880px;
+  max-width: calc(var(--content-width) + 2 * var(--space-6));
   margin: 0 auto;
-  padding: var(--space-6) var(--space-5);
+  padding: var(--space-7) var(--space-6);
 }
 .app-main:focus {
   outline: none;
@@ -47,7 +77,7 @@ function skipToContent() {
   top: -4rem;
   z-index: 20;
   padding: var(--space-2) var(--space-4);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   background: var(--ink);
   color: var(--surface);
 }
@@ -56,7 +86,8 @@ function skipToContent() {
 }
 @media (max-width: 520px) {
   .app-header {
-    padding: var(--space-3) var(--space-4);
+    padding: 0 var(--space-4);
+    gap: var(--space-4);
   }
   .app-main {
     padding: var(--space-5) var(--space-4);

@@ -63,7 +63,7 @@ describe('CampaignListView', () => {
     expect(rows.map((r) => r.attributes('data-status'))).toEqual(list.campaigns.map((c) => c.status))
   })
 
-  it('shows the brief, segment name, status and times of each row', async () => {
+  it('shows the segment name, brief, status and times of each row', async () => {
     stubFetch(() => json(list))
     const w = await mountList()
 
@@ -71,23 +71,20 @@ describe('CampaignListView', () => {
     expect(sending.text()).toContain('İstanbul sepeti terk edenler')
     expect(sending.text()).toContain('sepete ürün ekleyip')
     expect(sending.text()).toContain('Sending')
-    expect(sending.text()).toContain('Created')
-    expect(sending.text()).toContain('Approved')
-    expect(sending.text()).not.toContain('Completed')
+    expect(sending.text()).toContain('approved')
+    expect(sending.text()).not.toContain('finished')
 
     const draft = rowFor(w, 'draft')
-    expect(draft.text()).toContain('No segment yet')
+    expect(draft.text()).toContain('Untitled draft')
     expect(draft.text()).toContain('Draft')
-    expect(draft.text()).toContain('Created')
-    expect(draft.text()).not.toContain('Approved')
+    expect(draft.text()).not.toContain('approved')
 
     const done = rowFor(w, 'completed')
     expect(done.text()).toContain('London product viewers')
-    expect(done.text()).toContain('Created')
-    expect(done.text()).toContain('Approved')
     expect(done.text()).toContain('Completed')
+    expect(done.text()).toContain('finished')
     const times = done.findAll('time').map((t) => t.attributes('datetime'))
-    expect(times).toEqual(['2026-12-21T11:00:00Z', '2026-12-21T11:04:00Z', '2026-12-21T11:04:31Z'])
+    expect(times).toEqual(['2026-12-21T11:00:00Z'])
   })
 
   it('links a draft to the composer and sending or completed campaigns to the dashboard', async () => {
@@ -95,16 +92,14 @@ describe('CampaignListView', () => {
     const w = await mountList()
 
     const [sendingC, draftC, doneC] = list.campaigns
-    expect(new Set(hrefs(rowFor(w, 'draft')))).toEqual(new Set([`/campaigns/${draftC?.id}`]))
-    expect(new Set(hrefs(rowFor(w, 'sending')))).toEqual(
-      new Set([`/campaigns/${sendingC?.id}/dashboard`]),
-    )
-    expect(new Set(hrefs(rowFor(w, 'completed')))).toEqual(
-      new Set([`/campaigns/${doneC?.id}/dashboard`]),
-    )
-    expect(rowFor(w, 'draft').text()).toContain('Continue editing')
-    expect(rowFor(w, 'sending').text()).toContain('Live status')
-    expect(rowFor(w, 'completed').text()).toContain('View results')
+    expect(hrefs(rowFor(w, 'draft'))).toEqual([`/campaigns/${draftC?.id}`])
+    expect(hrefs(rowFor(w, 'sending'))).toEqual([`/campaigns/${sendingC?.id}/dashboard`])
+    expect(hrefs(rowFor(w, 'completed'))).toEqual([`/campaigns/${doneC?.id}/dashboard`])
+    // The link says where it goes to a screen reader; sighted users get the row.
+    const label = (status: string) => rowFor(w, status).get('a').attributes('aria-label')
+    expect(label('draft')).toContain('Continue editing')
+    expect(label('sending')).toContain('Live status')
+    expect(label('completed')).toContain('View results')
   })
 
   it('links a ready campaign to the composer, where it is approved', async () => {
@@ -112,15 +107,42 @@ describe('CampaignListView', () => {
     if (first === undefined) throw new Error('empty fixture')
     stubFetch(() => json({ campaigns: [{ ...first, status: 'ready', approved_at: null }] }))
     const w = await mountList()
-    expect(new Set(hrefs(rowFor(w, 'ready')))).toEqual(new Set([`/campaigns/${first.id}`]))
+    expect(hrefs(rowFor(w, 'ready'))).toEqual([`/campaigns/${first.id}`])
     expect(rowFor(w, 'ready').text()).toContain('Ready to approve')
   })
 
-  it('offers a New campaign link to the composer', async () => {
+  it('has the brief box for a new campaign above the list', async () => {
     stubFetch(() => json(list))
     const w = await mountList()
-    const link = w.get(sel(TESTIDS.newCampaign))
-    expect(link.attributes('href')).toBe('/campaigns/new')
+    const form = w.get(sel(TESTIDS.newCampaign))
+    expect(form.find(sel(TESTIDS.briefInput)).exists()).toBe(true)
+    expect(form.find(sel(TESTIDS.briefSubmit)).exists()).toBe(true)
+  })
+
+  it('search filters the loaded rows by segment name or brief, without a request', async () => {
+    const fetch = stubFetch(() => json(list))
+    const w = await mountList()
+    const search = w.get('input[type="search"]')
+
+    await search.setValue('london')
+    expect(w.findAll(sel(TESTIDS.campaignRow)).map((r) => r.attributes('data-status'))).toEqual(['completed'])
+    expect(w.text()).toContain('1 of 3 campaigns')
+
+    // Case, accents and the Turkish i are ignored: "SEPET" finds "sepete",
+    // "istanbul" and "ISTANBUL" find "İstanbul".
+    for (const q of ['SEPET', 'istanbul', 'ISTANBUL', 'İstanbul']) {
+      await search.setValue(q)
+      expect(w.findAll(sel(TESTIDS.campaignRow)).map((r) => r.attributes('data-status')), q).toContain('sending')
+    }
+
+    await search.setValue('nothing like this')
+    expect(w.findAll(sel(TESTIDS.campaignRow))).toHaveLength(0)
+    expect(w.text()).toContain('No campaign matches')
+
+    await search.setValue('')
+    expect(w.findAll(sel(TESTIDS.campaignRow))).toHaveLength(3)
+    expect(w.text()).toContain('3 campaigns')
+    expect(fetch).toHaveBeenCalledTimes(1)
   })
 
   it('shows loading until the list arrives', async () => {
@@ -137,7 +159,7 @@ describe('CampaignListView', () => {
     expect(w.findAll(sel(TESTIDS.campaignRow))).toHaveLength(3)
   })
 
-  it('shows an empty state, with the New campaign button still there', async () => {
+  it('shows an empty state, with the brief box still there', async () => {
     stubFetch(() => json({ campaigns: [] }))
     const w = await mountList()
     expect(w.get('[data-role="empty"]').text()).toContain('No campaigns yet')

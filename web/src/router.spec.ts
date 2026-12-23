@@ -11,7 +11,6 @@ describe('router', () => {
 
   it.each([
     ['/', 'campaigns', CampaignListView, {}],
-    ['/campaigns/new', 'campaign-new', ComposerView, {}],
     ['/campaigns/c-123', 'campaign', ComposerView, { id: 'c-123' }],
     ['/campaigns/c-123/dashboard', 'campaign-dashboard', DashboardView, { id: 'c-123' }],
   ])('resolves %s', (path, name, component, params) => {
@@ -21,8 +20,11 @@ describe('router', () => {
     expect(resolved.matched.at(-1)?.components?.default).toBe(component)
   })
 
-  it('does not mistake "new" for a campaign id', () => {
-    expect(router.resolve('/campaigns/new').name).toBe('campaign-new')
+  it('sends /campaigns/new to the brief box on the home page, not to a campaign called "new"', async () => {
+    const r = createAppRouter(createMemoryHistory())
+    await r.push('/campaigns/new')
+    expect(r.currentRoute.value.name).toBe('campaigns')
+    expect(r.currentRoute.value.path).toBe('/')
   })
 
   it.each(['/nope', '/campaigns/c-123/nope', '/campaigns/c-123/dashboard/extra'])(
@@ -36,10 +38,10 @@ describe('router', () => {
 
   it('puts the page in the document title', async () => {
     const r = createAppRouter(createMemoryHistory())
-    await r.push('/campaigns/new')
-    expect(document.title).toBe('New campaign · Campaign Composer')
+    await r.push('/')
+    expect(document.title).toBe('Campaigns · Campaignify')
     await r.push('/nowhere')
-    expect(document.title).toBe('Page not found · Campaign Composer')
+    expect(document.title).toBe('Page not found · Campaignify')
   })
 
   it('redirects /campaigns to the list', async () => {

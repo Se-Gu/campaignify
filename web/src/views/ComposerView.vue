@@ -12,7 +12,7 @@ import { TESTIDS } from '../testids.ts'
 import ConfirmDialog from '../ui/ConfirmDialog.vue'
 import ErrorNotice from '../ui/ErrorNotice.vue'
 
-const props = defineProps<{ id?: string }>()
+const props = defineProps<{ id: string }>()
 const router = useRouter()
 const composer = useComposer()
 const s = composer.state
@@ -20,11 +20,6 @@ const s = composer.state
 // server's rule_text, so a failed load costs readability, not correctness;
 // it is tried again on the next visit to a campaign.
 const segmentSchema = useSegmentSchema()
-
-const BRIEF_LIMIT = 2000
-const brief = ref('')
-const briefLength = computed(() => [...brief.value.trim()].length)
-const briefValid = computed(() => briefLength.value > 0 && briefLength.value <= BRIEF_LIMIT)
 
 // Editing state that lives in the view: whether the group builder is open,
 // and whether either editor holds changes that are not saved yet.
@@ -38,25 +33,14 @@ watch(
     editingSegment.value = false
     segmentDirty.value = false
     copyDirty.value = false
-    if (id === undefined) {
-      composer.reset()
-      brief.value = ''
-    } else {
-      void composer.loadCampaign(id)
-      void segmentSchema.load()
-    }
+    void composer.loadCampaign(id)
+    void segmentSchema.load()
   },
   { immediate: true },
 )
 
 // Leaving the page disconnects a copy stream; the server then saves nothing.
 onBeforeUnmount(() => composer.cancelContent())
-
-async function submit() {
-  if (!briefValid.value || s.create.loading) return
-  const id = await composer.submitBrief(brief.value.trim())
-  if (id !== null) await router.replace({ name: 'campaign', params: { id } })
-}
 
 const campaign = computed(() => s.campaign)
 const editable = computed(
@@ -174,171 +158,133 @@ watch(
 )
 
 function reload() {
-  if (props.id !== undefined) void composer.loadCampaign(props.id, true)
+  void composer.loadCampaign(props.id, true)
 }
 </script>
 
 <template>
   <section class="stack">
-    <h1>{{ id ? 'Campaign' : 'New campaign' }}</h1>
+    <h1>Campaign</h1>
 
-    <!-- New campaign: the brief -->
-    <form v-if="!id" class="card" @submit.prevent="submit">
-      <div class="card-head">
-        <label for="brief">What should this campaign do, and for whom?</label>
-        <span class="muted tabular" :class="{ over: briefLength > BRIEF_LIMIT }">
-          {{ briefLength }} / {{ BRIEF_LIMIT }}
-        </span>
-      </div>
-      <textarea
-        id="brief"
-        v-model="brief"
-        :data-testid="TESTIDS.briefInput"
-        rows="5"
-        placeholder="e.g. 20% off for people in İstanbul who added to cart in the last 30 days but did not buy"
-        :disabled="s.create.loading"
+    <p v-if="s.load.loading && !campaign" class="status" role="status">Loading the campaign…</p>
+    <ErrorNotice
+      v-else-if="s.load.error && !campaign"
+      :error="s.load.error"
+      title="Could not load the campaign"
+      retry-label="Try again"
+      @retry="reload"
+    >
+      <RouterLink to="/">Back to campaigns</RouterLink>
+    </ErrorNotice>
+
+    <template v-else-if="campaign">
+      <section class="card" aria-labelledby="brief-heading">
+        <h2 id="brief-heading">Brief</h2>
+        <p class="brief">{{ campaign.brief }}</p>
+      </section>
+
+      <SegmentCard
+        :segment="campaign.segment"
+        :schema="segmentSchema.state.schema"
+        :loading="s.segment.loading"
+        :error="s.segment.error"
+        :editable="editable"
+        :busy="segmentBusy"
+        :editing="editingSegment"
+        :saving="s.segmentSave.loading"
+        :save-error="s.segmentSave.error"
+        :schema-loading="segmentSchema.state.loading"
+        :schema-error="segmentSchema.state.error"
+        @regenerate="composer.runSegment()"
+        @edit="openBuilder"
+        @cancel-edit="closeBuilder"
+        @save="saveSegment"
+        @dirty="segmentDirty = $event"
       />
-      <ErrorNotice
-        v-if="s.create.error"
-        :error="s.create.error"
-        title="Could not create the campaign"
-        retry-label="Try again"
-        @retry="submit"
+
+      <CopyCards
+        :content="campaign.content"
+        :stream="s.content.stream"
+        :streaming="s.content.loading"
+        :error="s.content.error"
+        :copy-stale="campaign.copy_stale"
+        :has-segment="campaign.segment !== null"
+        :placeholder-lengths="campaign.segment?.placeholder_lengths ?? null"
+        :editable="copyEditable"
+        :saving="s.contentSave.loading"
+        :save-error="s.contentSave.error"
+        @generate="generateCopy"
+        @cancel="composer.cancelContent()"
+        @save="saveContent"
+        @edit="composer.clearContentSaveError()"
+        @dirty="copyDirty = $event"
       />
-      <div class="row">
-        <button
-          type="submit"
-          class="btn btn-primary"
-          :data-testid="TESTIDS.briefSubmit"
-          :disabled="!briefValid || s.create.loading"
-        >
-          {{ s.create.loading ? 'Creating…' : 'Build audience and copy' }}
-        </button>
-      </div>
-    </form>
 
-    <!-- Existing campaign -->
-    <template v-else>
-      <p v-if="s.load.loading && !campaign" class="status" role="status">Loading the campaign…</p>
-      <ErrorNotice
-        v-else-if="s.load.error && !campaign"
-        :error="s.load.error"
-        title="Could not load the campaign"
-        retry-label="Try again"
-        @retry="reload"
-      >
-        <RouterLink to="/">Back to campaigns</RouterLink>
-      </ErrorNotice>
+      <PreviewPanel
+        :preview="s.preview.data"
+        :version="s.preview.version"
+        :loading="s.preview.loading"
+        :error="s.preview.error"
+        :has-copy="campaign.segment !== null && campaign.content !== null"
+        @retry="composer.loadPreview()"
+      />
 
-      <template v-else-if="campaign">
-        <section class="card" aria-labelledby="brief-heading">
-          <h2 id="brief-heading">Brief</h2>
-          <p class="brief">{{ campaign.brief }}</p>
-        </section>
-
-        <SegmentCard
-          :segment="campaign.segment"
-          :schema="segmentSchema.state.schema"
-          :loading="s.segment.loading"
-          :error="s.segment.error"
-          :editable="editable"
-          :busy="segmentBusy"
-          :editing="editingSegment"
-          :saving="s.segmentSave.loading"
-          :save-error="s.segmentSave.error"
-          :schema-loading="segmentSchema.state.loading"
-          :schema-error="segmentSchema.state.error"
-          @regenerate="composer.runSegment()"
-          @edit="openBuilder"
-          @cancel-edit="closeBuilder"
-          @save="saveSegment"
-          @dirty="segmentDirty = $event"
-        />
-
-        <CopyCards
-          :content="campaign.content"
-          :stream="s.content.stream"
-          :streaming="s.content.loading"
-          :error="s.content.error"
-          :copy-stale="campaign.copy_stale"
-          :has-segment="campaign.segment !== null"
-          :placeholder-lengths="campaign.segment?.placeholder_lengths ?? null"
-          :editable="copyEditable"
-          :saving="s.contentSave.loading"
-          :save-error="s.contentSave.error"
-          @generate="generateCopy"
-          @cancel="composer.cancelContent()"
-          @save="saveContent"
-          @edit="composer.clearContentSaveError()"
-          @dirty="copyDirty = $event"
-        />
-
-        <PreviewPanel
-          :preview="s.preview.data"
-          :version="s.preview.version"
-          :loading="s.preview.loading"
-          :error="s.preview.error"
-          :has-copy="campaign.segment !== null && campaign.content !== null"
-          @retry="composer.loadPreview()"
-        />
-
-        <section class="card" aria-labelledby="approve-heading">
-          <h2 id="approve-heading">Approve</h2>
-          <template v-if="approved">
-            <p>This campaign was approved and is {{ campaign.status }}.</p>
-            <div class="row">
-              <RouterLink :to="{ name: 'campaign-dashboard', params: { id: campaign.id } }">
-                See delivery
-              </RouterLink>
+      <section class="card" aria-labelledby="approve-heading">
+        <h2 id="approve-heading">Approve</h2>
+        <template v-if="approved">
+          <p>This campaign was approved and is {{ campaign.status }}.</p>
+          <div class="row">
+            <RouterLink :to="{ name: 'campaign-dashboard', params: { id: campaign.id } }">
+              See delivery
+            </RouterLink>
+          </div>
+        </template>
+        <template v-else>
+          <p class="muted">{{ approveHint }}</p>
+          <ErrorNotice
+            v-if="s.approve.error"
+            :data-testid="TESTIDS.approveError"
+            :error="s.approve.error"
+            :title="s.approve.conflict ? 'Not approved: the campaign changed' : 'Not approved'"
+            :retry-label="approveRetryLabel"
+            @retry="onApproveRetry"
+          >
+            <div v-if="s.approve.conflict" class="conflict" data-conflict="true">
+              <p>
+                You approved version {{ s.approve.conflict.reviewed }}, but the campaign is now at version
+                {{ s.approve.conflict.current }}. Nothing was sent. The page shows the current version; what
+                changed:
+              </p>
+              <ul>
+                <li v-for="c in s.approve.conflict.changes" :key="c">{{ c }}</li>
+              </ul>
+              <p>Review it, then approve again.</p>
             </div>
-          </template>
-          <template v-else>
-            <p class="muted">{{ approveHint }}</p>
-            <ErrorNotice
-              v-if="s.approve.error"
-              :data-testid="TESTIDS.approveError"
-              :error="s.approve.error"
-              :title="s.approve.conflict ? 'Not approved: the campaign changed' : 'Not approved'"
-              :retry-label="approveRetryLabel"
-              @retry="onApproveRetry"
+          </ErrorNotice>
+          <div class="row">
+            <button
+              type="button"
+              class="btn btn-primary"
+              :data-testid="TESTIDS.approveButton"
+              :disabled="!canApprove"
+              :aria-busy="s.approve.loading"
+              @click="approve"
             >
-              <div v-if="s.approve.conflict" class="conflict" data-conflict="true">
-                <p>
-                  You approved version {{ s.approve.conflict.reviewed }}, but the campaign is now at version
-                  {{ s.approve.conflict.current }}. Nothing was sent. The page shows the current version; what
-                  changed:
-                </p>
-                <ul>
-                  <li v-for="c in s.approve.conflict.changes" :key="c">{{ c }}</li>
-                </ul>
-                <p>Review it, then approve again.</p>
-              </div>
-            </ErrorNotice>
-            <div class="row">
-              <button
-                type="button"
-                class="btn btn-primary"
-                :data-testid="TESTIDS.approveButton"
-                :disabled="!canApprove"
-                :aria-busy="s.approve.loading"
-                @click="approve"
-              >
-                {{ s.approve.loading ? 'Approving…' : `Approve version ${campaign.version} and send` }}
-              </button>
-            </div>
-          </template>
-        </section>
+              {{ s.approve.loading ? 'Approving…' : `Approve version ${campaign.version} and send` }}
+            </button>
+          </div>
+        </template>
+      </section>
 
-        <ConfirmDialog
-          :open="confirmRewrite"
-          title="Write new copy?"
-          message="Writing new copy replaces the SMS and email text and discards your unsaved edits."
-          confirm-label="Discard edits and write new copy"
-          cancel-label="Keep my edits"
-          @confirm="rewriteCopy"
-          @cancel="confirmRewrite = false"
-        />
-      </template>
+      <ConfirmDialog
+        :open="confirmRewrite"
+        title="Write new copy?"
+        message="Writing new copy replaces the SMS and email text and discards your unsaved edits."
+        confirm-label="Discard edits and write new copy"
+        cancel-label="Keep my edits"
+        @confirm="rewriteCopy"
+        @cancel="confirmRewrite = false"
+      />
     </template>
   </section>
 </template>
@@ -347,9 +293,6 @@ function reload() {
 .brief {
   margin: 0;
   white-space: pre-wrap;
-}
-.over {
-  color: var(--danger);
 }
 .conflict {
   flex: 1 1 100%;
