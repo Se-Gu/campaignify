@@ -8,6 +8,9 @@ export default defineConfig({
   outputDir: process.env.PW_OUTPUT_DIR ?? 'test-results',
   forbidOnly: true,
   retries: 0,
+  // Web-first assertions wait up to 10 s; steps that need longer (the stream,
+  // delivery) say so where they are asserted.
+  expect: { timeout: 10_000 },
   reporter: 'list',
   use: {
     // Not http://web: Chromium preloads HSTS for that host (see docker-compose.test.yml).
