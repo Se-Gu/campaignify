@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"net/http"
 	"strconv"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 
@@ -262,10 +264,17 @@ func (h *handler) campaignID(w http.ResponseWriter, r *http.Request) (uuid.UUID,
 	return id, true
 }
 
-// rawBody reads a size-capped body for the service to decode itself.
+// rawBody reads a size-capped body for the service to decode itself. JSON
+// is UTF-8 (RFC 8259), and encoding/json would silently turn invalid bytes
+// into U+FFFD, so a body that is not valid UTF-8 is a 400 here.
 func (h *handler) rawBody(w http.ResponseWriter, r *http.Request) (json.RawMessage, bool) {
 	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, MaxBodyBytes))
 	if err == nil {
+		if !utf8.Valid(raw) {
+			writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: ErrorBody{Code: CodeInvalidRequest,
+				Message: "the request body is not valid UTF-8"}})
+			return nil, false
+		}
 		return raw, true
 	}
 	msg := "the request body could not be read"
@@ -280,7 +289,11 @@ func (h *handler) rawBody(w http.ResponseWriter, r *http.Request) (json.RawMessa
 // decode reads a JSON body strictly: unknown fields, trailing data and
 // oversized bodies are a 400 invalid_request.
 func (h *handler) decode(w http.ResponseWriter, r *http.Request, dst any) bool {
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, MaxBodyBytes))
+	raw, ok := h.rawBody(w, r) // size cap and UTF-8
+	if !ok {
+		return false
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	err := dec.Decode(dst)
 	if err == nil {
