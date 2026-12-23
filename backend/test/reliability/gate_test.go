@@ -21,15 +21,7 @@ type depsInput struct {
 	metrics     *platform.Metrics
 }
 
-// newDeps is the only place in this suite that touches delivery.Deps.Limiter.
-//
-// GATE: delivery.Deps gains a `Limiter ratelimit.Limiter` field in W5-delivery,
-// which is not on this branch. At the gate, add the single line
-//
-//	Limiter: lim,
-//
-// to the literal below (at the GATE comment). Until then lim is unused and the
-// workers run without a rate limit, so the peak-rate test is red by design.
+// newDeps is the only place in this suite that builds delivery.Deps.
 func newDeps(in depsInput, lim ratelimit.Limiter) delivery.Deps {
 	return delivery.Deps{
 		Pool:        in.pool,
@@ -39,6 +31,6 @@ func newDeps(in depsInput, lim ratelimit.Limiter) delivery.Deps {
 		Clock:       platform.RealClock(),
 		Log:         in.log,
 		Metrics:     in.metrics,
-		// GATE: add `Limiter: lim,` on the next line.
+		Limiter:     lim,
 	}
 }
