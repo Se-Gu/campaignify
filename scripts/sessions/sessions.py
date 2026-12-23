@@ -55,6 +55,9 @@ STUB_KEYS = {"type", "sessionId", "timestamp", "id", "hash", "shapeHash", "versi
 SYSTEM_KEEP = {"compact_boundary"}
 # Kept as a record that it happened, content removed.
 SYSTEM_REDACT_CONTENT = {"voice_call_talk"}
+# Short harness notices (connector status, date changes, ...): they describe the
+# environment, not this project, so the text is removed unread.
+SYSTEM_NOTICE = {"informational"}
 # Account identifiers.
 IDENTITY_FIELDS = {
     "session-owner": ("accountUuid", "organizationUuid"),
@@ -188,21 +191,57 @@ class Masker:
         return v
 
 
-def redact_entry(e: dict, repo: Path, tools: dict[str, str]) -> dict:
-    """tools maps tool_use id -> tool name; it is filled as the file is read."""
+# Images. Text masking cannot see inside a picture, so pictures are dropped by
+# default: a pasted screenshot can show the rest of the user's screen (other
+# tabs, bookmarks, windows). Kept only: an image the Read tool opened from a
+# file inside the repo or a session scratchpad, which is where the headless
+# container browser saves its screenshots of this app.
+IMG_MASK = "[image removed: pictures are not exported unless they are screenshots of this app]"
+
+
+def image_allowed(tool: tuple[str, str], repo: Path) -> bool:
+    name, path = tool
+    return name == "Read" and bool(path) and (_inside(path, repo) or "/scratchpad/" in path)
+
+
+def _is_image(v) -> bool:
+    return isinstance(v, dict) and (v.get("type") == "image" or "base64" in v)
+
+
+def _strip_images(v):
+    """Replace every image block, and every dict carrying base64 data, below v."""
+    if _is_image(v):
+        return {"type": "text", "text": IMG_MASK}
+    if isinstance(v, list):
+        return [_strip_images(x) for x in v]
+    if isinstance(v, dict):
+        return {k: _strip_images(x) for k, x in v.items()}
+    return v
+
+
+def redact_entry(e: dict, repo: Path, tools: dict[str, tuple[str, str]]) -> dict:
+    """tools maps tool_use id -> (tool name, file_path); filled as the file is read."""
     t = e.get("type")
     if t in KEEP:
         blocks = (e.get("message") or {}).get("content")
+        keep_images = False
         if isinstance(blocks, list):
             for b in blocks:
                 if not isinstance(b, dict):
                     continue
                 if b.get("type") == "tool_use":
-                    tools[b.get("id")] = b.get("name", "")
-                elif b.get("type") == "tool_result" and _connector(tools.get(b.get("tool_use_id"), "")):
-                    b["content"] = MCP_RESULT
-                    if "toolUseResult" in e:
-                        e["toolUseResult"] = MCP_RESULT
+                    path = (b.get("input") or {}).get("file_path", "") if isinstance(b.get("input"), dict) else ""
+                    tools[b.get("id")] = (b.get("name", ""), str(path))
+                elif b.get("type") == "tool_result":
+                    tool = tools.get(b.get("tool_use_id"), ("", ""))
+                    if _connector(tool[0]):
+                        b["content"] = MCP_RESULT
+                        if "toolUseResult" in e:
+                            e["toolUseResult"] = MCP_RESULT
+                    elif image_allowed(tool, repo):
+                        keep_images = True
+        if not keep_images:
+            e = _strip_images(e)
         return e
     if t in STRIP_PAYLOAD:
         stub = {k: v for k, v in e.items() if k in STUB_KEYS}
@@ -212,6 +251,9 @@ def redact_entry(e: dict, repo: Path, tools: dict[str, str]) -> dict:
         st = e.get("subtype")
         if st in SYSTEM_REDACT_CONTENT:
             e["content"] = "[redacted: voice call record; speech recognition can pick up other voices and background talk. The user's instructions are in the user messages.]"
+            return e
+        if st in SYSTEM_NOTICE:
+            e["content"] = CTX
             return e
         if st == "api_error":
             # A retried API call; the details carry account rate-limit data.
@@ -385,13 +427,45 @@ def findings(name: str, text: str, cfg: dict) -> list[str]:
     return out
 
 
+def image_findings(name: str, text: str, repo: Path, home: str) -> list[str]:
+    """Transcripts only: every image must sit in a tool result that image_allowed accepts.
+    Exported paths show the home directory as "~"; it is expanded back here."""
+    out, tools = [], {}
+    for n, line in enumerate(text.splitlines(), 1):
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(e, dict):
+            continue
+        ok = False
+        blocks = (e.get("message") or {}).get("content") if isinstance(e.get("message"), dict) else None
+        if isinstance(blocks, list):
+            for b in blocks:
+                if isinstance(b, dict) and b.get("type") == "tool_use":
+                    inp = b.get("input") if isinstance(b.get("input"), dict) else {}
+                    path = str(inp.get("file_path", ""))
+                    if path.startswith("~/"):
+                        path = home.rstrip("/") + path[1:]
+                    tools[b.get("id")] = (b.get("name", ""), path)
+                elif isinstance(b, dict) and b.get("type") == "tool_result":
+                    ok = ok or image_allowed(tools.get(b.get("tool_use_id"), ("", "")), repo)
+        if not ok and _strip_images(e) != e:
+            out.append(f"{name}:{n}: image outside an allowed tool result")
+    return out
+
+
 def check_paths(paths, masker_cfg=None) -> int:
     cfg = masker_cfg or load_config()
+    repo = Path(os.path.realpath("."))
     problems = []
     for p in map(Path, paths):
         files = [p] if p.is_file() else [f for f in sorted(p.rglob("*")) if f.is_file()]
         for f in files:
-            problems += findings(str(f), f.read_text(encoding="utf-8", errors="replace"), cfg)
+            text = f.read_text(encoding="utf-8", errors="replace")
+            problems += findings(str(f), text, cfg)
+            if "ai-sessions/" in str(f).replace(os.sep, "/") and f.suffix in JSONL_SUFFIXES:
+                problems += image_findings(str(f), text, repo, cfg["home_dir"])
     return _report(problems)
 
 
@@ -411,7 +485,10 @@ def check_staged() -> int:
     problems = []
     for name in filter(None, names):
         blob = subprocess.run(["git", "show", f":{name}"], check=True, capture_output=True).stdout
-        problems += findings(name, blob.decode("utf-8", errors="replace"), cfg)
+        text = blob.decode("utf-8", errors="replace")
+        problems += findings(name, text, cfg)
+        if name.startswith("ai-sessions/") and Path(name).suffix in JSONL_SUFFIXES:
+            problems += image_findings(name, text, Path(os.path.realpath(".")), cfg["home_dir"])
     return _report(problems)
 
 
