@@ -62,10 +62,13 @@ func run(cfg platform.Config, log *slog.Logger) error {
 		return err
 	}
 	segments := segment.NewEngine()
+	// One content engine: model output and human edits pass the same
+	// validator.
+	contents := content.NewEngine(cfg.Content.URLAllowlist)
 	gen := generation.New(generation.Config{
 		LLM:      client,
 		Segments: segments,
-		Content:  content.NewEngine(cfg.Content.URLAllowlist),
+		Content:  contents,
 		DB:       pool,
 		Clock:    clock,
 		Log:      log,
@@ -85,6 +88,7 @@ func run(cfg platform.Config, log *slog.Logger) error {
 		River:        rc,
 		Generation:   gen,
 		Segments:     segments,
+		Content:      contents,
 		Progress:     progress.New(pool, clock),
 		Clock:        clock,
 		Log:          log,
