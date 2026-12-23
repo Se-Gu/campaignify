@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"mime"
 	"net/http"
 	"strconv"
 	"time"
@@ -74,10 +75,12 @@ func New(svc campaign.Service, log *slog.Logger, opts Options) http.Handler {
 	return limitBodies(mux)
 }
 
-// limitBodies rejects a request that declares a body over MaxBodyBytes
-// before any handler runs, including handlers that never read their body.
-// A body of unknown length (chunked) is capped where it is read, by
-// decode and rawBody.
+// limitBodies rejects, before any handler runs, a request that declares a
+// body over MaxBodyBytes, and a request with a body that is not labelled
+// application/json (D26). The second closes cross-site form posts: a page
+// on another site can send text/plain or a form without a CORS preflight,
+// but not application/json. A body of unknown length (chunked) is capped
+// where it is read, by decode and rawBody.
 func limitBodies(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.ContentLength > MaxBodyBytes {
@@ -86,8 +89,21 @@ func limitBodies(next http.Handler) http.Handler {
 				Message: fmt.Sprintf("the request body is over %d bytes", MaxBodyBytes)}})
 			return
 		}
+		if r.ContentLength != 0 && !isJSON(r.Header.Get("Content-Type")) {
+			w.Header().Set("Connection", "close")
+			writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: ErrorBody{Code: CodeInvalidRequest,
+				Message: "a request body must be sent as Content-Type: application/json"}})
+			return
+		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// isJSON reports whether a Content-Type header names application/json,
+// with or without parameters such as charset.
+func isJSON(contentType string) bool {
+	mt, _, err := mime.ParseMediaType(contentType)
+	return err == nil && mt == "application/json"
 }
 
 func (h *handler) segmentSchema(w http.ResponseWriter, _ *http.Request) {

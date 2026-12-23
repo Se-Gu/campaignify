@@ -167,6 +167,7 @@ func TestOversizedBodiesAreRejectedEverywhere(t *testing.T) {
 		}
 		req := httptest.NewRequest(rt.method, rt.path, io.NopCloser(strings.NewReader(padded)))
 		req.ContentLength = -1
+		req.Header.Set("Content-Type", "application/json")
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
 		requireTooLarge(t, rt.name+", chunked", rec)

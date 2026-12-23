@@ -26,10 +26,17 @@ are kept identical to it:
     [`content/types.go`](../backend/internal/content/types.go)).
 - Every change to a campaign returns the whole campaign. The `version` field
   goes up on every segment or copy change.
+- A request body must be sent as `Content-Type: application/json` (charset
+  allowed), be valid UTF-8 and be at most 64 KiB; otherwise
+  `400 invalid_request` (D24, D26).
 - Request bodies are decoded **strictly**. A field the API doesn't define is
   rejected:
   - in a segment rule or copy, with `422 validation_failed`;
   - in any other request body, with `400 invalid_request`.
+
+  The small bodies (create, approve, consent) match field names
+  case-insensitively and keep the last of duplicate keys; the rule and copy
+  decoders reject both (D26).
 
 ## Errors
 
@@ -44,7 +51,7 @@ Every error uses one shape:
 
 | Status | `code` | When |
 |---|---|---|
-| 400 | `invalid_request` | malformed JSON, bad path or query parameter |
+| 400 | `invalid_request` | malformed JSON, a body that is not `application/json`, not UTF-8 or over 64 KiB, bad path or query parameter |
 | 404 | `not_found` | unknown campaign or user |
 | 409 | `no_valid_segment` | content generation before a valid segment exists |
 | 409 | `not_editable` | a change after approval |

@@ -589,3 +589,31 @@ Three changes to the Wave 0 contracts, found while merging Wave 1.
 - **Decided by:** the user, on Claude's recommendation, before Wave 7's e2e
   and polish cards started.
 
+## D26. Request bodies must be JSON; two leniencies kept
+
+- **Context:** the Wave 7 adversarial suite showed the API accepted a body
+  labelled `text/plain`, as a form, or with no Content-Type, including on
+  `POST /approve`. A page on another site can send those without a CORS
+  preflight, so, with no authentication (D16), any site the marketer visits
+  could approve a campaign. The suite also showed that the small request
+  bodies (create, approve, consent) accept a field name in another case and
+  duplicate keys, which is how `encoding/json` behaves.
+- **Decisions:**
+  - A request with a body must be `Content-Type: application/json`, or it
+    gets `400 invalid_request` before any handler runs. Browsers cannot send
+    that type cross-site without a preflight, which the same-origin API
+    never answers.
+  - A body that is not valid UTF-8 is a 400 (JSON is UTF-8 by definition;
+    `encoding/json` would turn the bytes into U+FFFD).
+  - Case-variant names and duplicate keys stay accepted in the small bodies.
+    The rule and copy decoders already reject both.
+- **Alternatives:** a CSRF token (needs sessions we do not have); checking
+  `Origin` (also good, and the next step with authentication); a token pass
+  that rejects duplicate keys and case variants (about 40 lines for bodies
+  where neither lets a request do more than a normal one).
+- **Consequences:** a client must set the header; ours does. A request with
+  an empty body (the generate endpoints) needs no Content-Type, so a
+  cross-site page can still start a generation, which costs model calls but
+  sends nothing. Authentication and an `Origin` check would close that.
+- **Decided by:** the user, on Claude's recommendation, at Gate 7.
+

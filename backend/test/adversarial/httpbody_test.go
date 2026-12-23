@@ -106,8 +106,10 @@ func TestMalformedCreateBodies(t *testing.T) {
 		{"missing_brief", jsonCT, []byte(`{}`), bad400or22, "no brief: 400, or 422 on brief"},
 		{"unknown_field", jsonCT, []byte(`{"brief":"x","status":"sending"}`), bad400, "docs/api.md: unknown field in any other body is 400 invalid_request"},
 		{"unknown_field_only", jsonCT, []byte(`{"brief":"x","approved_version":1,"id":"7c9e6679-7425-40de-944b-e07fc1f90ae7"}`), bad400, ""},
-		{"field_name_wrong_case", jsonCT, []byte(`{"Brief":"x"}`), bad400, "strict reading: encoding/json matches names case-insensitively; the API is documented as strict (the rule decoder rejects case variants)"},
-		{"duplicate_keys", jsonCT, []byte(`{"brief":"first","brief":"second"}`), bad400, "strict reading: a duplicate key is ambiguous and must be rejected, as the rule decoder does"},
+		// Not asserted, by decision (D26): the small request DTOs (create,
+		// approve, consent) go through encoding/json, which matches field
+		// names case-insensitively and keeps the last of duplicate keys. The
+		// rule and copy decoders reject both.
 		{"trailing_second_document", jsonCT, []byte(`{"brief":"a"}{"brief":"b"}`), bad400, ""},
 		{"trailing_garbage", jsonCT, []byte(`{"brief":"a"} trailing`), bad400, ""},
 		{"byte_order_mark", jsonCT, []byte("\ufeff" + `{"brief":"a"}`), bad400, ""},
@@ -295,7 +297,6 @@ func TestMalformedApproveAndConsentBodies(t *testing.T) {
 		{"empty_body", jsonCT, nil, bad400, ""},
 		{"not_json", jsonCT, []byte(`approve`), bad400, ""},
 		{"array", jsonCT, []byte(`[1]`), bad400, ""},
-		{"duplicate_version_keys", jsonCT, []byte(`{"version":1,"version":3}`), bad400, "strict reading, as for create"},
 		{"wrong_content_type", "text/plain", []byte(`{"version":3}`), bad400, "strict reading, as for create"},
 	}
 	for _, tc := range approve {
