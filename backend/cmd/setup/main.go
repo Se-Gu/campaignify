@@ -1,7 +1,8 @@
 // Command setup is the one-shot job that runs before the other services:
 // it applies the migrations (ours, then River's), then seeds the database
 // deterministically. Both steps are idempotent, so it is safe on every
-// `docker compose up`. It exits 0 on success and 1 on any failure.
+// `docker compose up`: a re-run inserts nothing and only moves the seeded
+// events forward by the time since the first run (seed.Run). It exits 0 on success and 1 on any failure.
 package main
 
 import (
@@ -55,9 +56,13 @@ func run() int {
 		log.Error("seed", "error", err)
 		return 1
 	}
-	if res.Skipped {
-		log.Info("seed skipped: the database already has users")
-	} else {
+	switch {
+	case res.Skipped && res.AnchorMissing:
+		log.Warn("seed skipped: the database has users this seed did not write (no anchor event); event times left as they are")
+	case res.Skipped:
+		log.Info("seed skipped: the database already has users; events moved forward to keep their age",
+			"shifted", res.Shifted.String())
+	default:
 		log.Info("seeded", "users", res.Users, "events", res.Events, "seed", cfg.Seed.Seed,
 			"duration_ms", time.Since(start).Milliseconds())
 	}
