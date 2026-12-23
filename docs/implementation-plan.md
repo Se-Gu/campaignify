@@ -1099,6 +1099,52 @@ restored 200. UI walk passed: dashboard, campaign list, link to a dashboard,
   - `data-testid` values stay unchanged;
   - Vitest stays green.
 
+### Gate 7
+
+Every-gate steps, plus:
+
+- `make eval` runs on the mock and its report is committed;
+- each adversarial finding is merged with its fix in the owning package.
+
+**Gate 7 result.** Before the wave, the main session added the
+`segment-edit` testid (D25, approved by the user). All four branches passed
+wave-check.
+
+- **W7-e2e** passed first time, twice. A mutation check (all three
+  double-approve guards removed) made it fail with two approve requests.
+- **W7-web-polish** passed its 317 web tests first time; after it merged,
+  the e2e test still passed.
+- **W7-eval** had one failing test, and it exposed a grader flaw: audiences
+  keyed by user ID "lost" a recipient when a wider rule moved a shared
+  address to another user. Scores now compare recipient addresses. `make
+  eval` could not run (no database with `--no-deps`, no cases in the image,
+  report not writable) and was rewired. Mock run: 20 of 27 rules exact,
+  5 cases pass, all 6 injection audiences exact, 0 consent violations.
+- **W7-adversarial** failed in 13 test groups. Six tests asserted the wrong
+  thing and were corrected (Retry-After date resolution, setup, body size,
+  an escaped string, error codes). Four findings were fixed in their packages:
+  - `segment`: `eq X` with `neq X` was not a contradiction;
+  - `content`: internationalised domains with a path were not links;
+  - `httpapi`: invalid UTF-8 bodies were accepted;
+  - `httpapi`: bodies of any Content-Type were accepted, so another site
+    could approve with a form post (D26, approved by the user).
+
+  Duplicate keys and case-variant names in the small bodies stay accepted
+  (D26).
+
+`make test` green (adversarial 21 s, reliability 37 s, web 317, e2e 2). On a
+clean stack, the UI walk at 1280 and 375 px wide: no horizontal overflow, the
+discard dialog (focus on "Keep editing", Escape keeps editing, focus returns
+to Edit), "—" for a completed campaign's rate, `/campaigns` redirects,
+unknown paths show "Page not found", 0 console errors.
+
+**Carried into Wave 8:**
+
+- a real-API eval run (needs the user's key and approval of the cost), and
+  the README's real-API section updated with its evidence;
+- the README "Delivery" note that a message waiting for a token shows as
+  `sending` (the dashboard now explains it).
+
 ## 11. Wave 8: submission (main session and user)
 
 - **Docs:**

@@ -5,9 +5,9 @@ and email copy; the backend validates both. The marketer reviews and approves,
 and the messages go out through a queue to a mock provider, at most 100 per
 second per channel, with no duplicates.
 
-> **Status: walking skeleton (Wave 1 of
-> [the implementation plan](docs/implementation-plan.md)).** The whole flow runs
-> end to end on the mock LLM, without depth yet. See
+> **Status: the core flow is complete (Waves 1 to 7 of
+> [the implementation plan](docs/implementation-plan.md))** and tested end to
+> end on the mock LLM. The real Claude API has not been tried yet. See
 > [Known limitations](#known-limitations).
 
 ## Run it
@@ -25,8 +25,11 @@ listed in [.env.example](.env.example).
 ## Test it
 
 ```sh
-make test   # Go (vet + race), web unit tests, then the Playwright e2e test
+make test   # Go (vet + race), web unit tests, then the Playwright e2e tests
+make eval   # the eval set (evals/cases) on the dev stack; writes evals/reports/
 ```
+
+`make eval` uses the mock LLM unless `ANTHROPIC_API_KEY` is set.
 
 Everything runs in containers against real Postgres and Valkey. The first run
 downloads about 2 GB (the Playwright image).
@@ -56,11 +59,17 @@ only against a local fake server in tests, never against the real API.
 Current state, kept up to date as each wave lands:
 
 - **LLM:** the mock segment planner matches keywords (cities, gender, ages,
-  events in Turkish and English), so it misreads briefs a model would not
-  (a brief that names no audience gets "purchased at least 0 times in the
-  last 365 days", which reads oddly). The mock's copy follows the brief's
-  language but is a fixed abandoned-cart message: it ignores the offer. No
-  eval set.
+  events in Turkish and English), so it misreads briefs a model would not:
+  OR groups become one AND group, "except İstanbul" becomes "is İstanbul",
+  "Samsung" reads as the city Samsun. A brief that names no audience gets
+  "purchased at least 0 times in the last 365 days". The mock's copy is a
+  fixed abandoned-cart message: it ignores the offer, says "%20" in every
+  Turkish message, and treats any brief containing "İ" as Turkish. On the
+  27-case eval set it gets 20 rules exactly right and passes 5 cases fully
+  ([report](evals/reports/2026-12-23-mock-mock.md)); that measures the mock
+  and the harness, not Claude. The eval's copy checks are heuristics (a
+  word-list language guess, percentages only for offers, city names only for
+  audience claims).
 - **Validation:** segment rules and copy are fully validated in code (copy:
   placeholders, worst-case length in code points, URL allowlist, control
   characters, strict JSON).
@@ -72,10 +81,9 @@ Current state, kept up to date as each wave lands:
   instead of about 32 s. Retried and snoozed jobs resume on River's
   scheduler tick, not at the exact moment. While waiting for a rate-limit
   token a message shows as `sending`.
-- **UI:** the counters show the worst case next to the template length,
-  which reads oddly when the worst case is shorter (a long fallback with
-  short real names). Discarding unsaved edits asks through the browser's
-  `confirm` dialog. The preview shows plain text, not the rendered email
+- **UI:** the brief limit (2,000 characters) and the "100 messages per
+  second" note are fixed in the UI because no endpoint returns them; both
+  match the backend. The preview shows the email as text, not rendered
   HTML. In `npm run dev` fixture mode every edit returns the same fixture
   campaign, so edits appear not to stick there (the real stack is fine).
 - **Operations:** api (`:8080`) and worker (`:8081`) each serve `/metrics`
@@ -89,4 +97,8 @@ Current state, kept up to date as each wave lands:
 - **Seed:** a volume seeded before Wave 2 holds the old 30-user seed; run
   `docker compose down -v` once to get the 5,000-user seed.
 - **No authentication** (D16): anyone who can reach the app can approve a
-  campaign.
+  campaign. Bodies must be `application/json`, so another site cannot approve
+  through a plain form post (D26), but it can still start a generation (an
+  empty-body POST), which costs model calls and sends nothing.
+- **Lenient small bodies** (D26): create, approve and consent accept field
+  names in another case and keep the last of duplicate keys.

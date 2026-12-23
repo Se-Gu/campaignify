@@ -12,7 +12,8 @@ docker compose up --build -d --wait   # app on http://localhost:8080 (WEB_PORT);
 make test                             # Go vet + race, web unit, e2e; exit code is the result
 make test-go PKG=./internal/content/...
 make test-web                         # typecheck + vitest
-make e2e                              # Playwright smoke; first run pulls a ~2 GB image
+make e2e                              # Playwright smoke + full flow; first run pulls a ~2 GB image
+make eval                             # eval set on the dev stack (mock unless ANTHROPIC_API_KEY)
 make check                            # offline gofmt + compile + type-check, no tests (seconds)
 make doc Q='github.com/anthropics/anthropic-sdk-go/v2 OutputConfigParam'  # offline Go docs
 ```

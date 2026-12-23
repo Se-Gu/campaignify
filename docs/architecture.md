@@ -589,7 +589,9 @@ behaving:
   - `make test` unit-tests the grader and runs the harness on the mock (which
     proves the wiring, not model quality);
   - `make eval` runs the real model when a key is set and writes
-    `evals/reports/<date>-<model>.md`, which is committed as evidence.
+    `evals/reports/<date>-<provider>-<model>.md`, which is committed as
+    evidence. Audiences are compared by recipient address, the unit a
+    message goes to.
 
 ## 8. Mock provider
 
