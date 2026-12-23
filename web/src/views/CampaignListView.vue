@@ -158,14 +158,11 @@ const title = (c: CampaignSummary) => c.segment_name || 'No segment yet'
   color: var(--warn);
 }
 .pill.completed {
-  background: #e4f3e8;
+  background: var(--ok-soft);
   color: var(--ok);
 }
 .pill.draft {
   background: var(--page);
   color: var(--ink-soft);
-}
-.btn {
-  text-decoration: none;
 }
 </style>

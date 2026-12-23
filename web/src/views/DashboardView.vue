@@ -66,7 +66,7 @@ const fmtTime = (iso: string) => {
       </p>
 
       <div class="channels">
-        <ChannelCard v-for="sum in summaries" :key="sum.channel" :summary="sum" />
+        <ChannelCard v-for="sum in summaries" :key="sum.channel" :summary="sum" :final="completed" />
       </div>
 
       <section class="card" aria-labelledby="errors-heading" :data-testid="TESTIDS.dashboardErrors">
@@ -89,7 +89,7 @@ const fmtTime = (iso: string) => {
 <style scoped>
 .channels {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr));
   gap: var(--space-4);
 }
 p {

@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { campaignSegmentFixtures, errorFixture, segmentSchemaFixture } from '../__tests__/fixtures.ts'
 import type { ErrorBody, Rule, SegmentResponse, SegmentSchema } from '../api/types.ts'
 import { TESTIDS } from '../testids.ts'
+import SegmentBuilder from '../components/segment-builder/SegmentBuilder.vue'
 import SegmentCard from './SegmentCard.vue'
 
 const schema = segmentSchemaFixture()
@@ -15,6 +16,7 @@ interface Props {
   loading: boolean
   error: ErrorBody | null
   editable: boolean
+  editing?: boolean
 }
 
 function mountCard(p: Partial<Props> = {}) {
@@ -204,5 +206,49 @@ describe('SegmentCard states', () => {
     const locked = mountCard({ segment, editable: false })
     expect(locked.find(sel(TESTIDS.segmentRegenerate)).exists()).toBe(false)
     expect(locked.find(sel(TESTIDS.segmentName)).exists()).toBe(true)
+  })
+})
+
+describe('SegmentCard closing the builder', () => {
+  const editing = () => mountCard({ segment: fixtures[0]![1], editing: true })
+  const dialog = (w: VueWrapper) => w.find('[role="alertdialog"]')
+
+  it('with nothing unsaved closes at once, without asking', async () => {
+    const w = editing()
+    w.findComponent(SegmentBuilder).vm.$emit('cancel')
+    await w.vm.$nextTick()
+    expect(w.emitted('cancelEdit')).toHaveLength(1)
+    expect(dialog(w).exists()).toBe(false)
+  })
+
+  it('with unsaved changes asks in the page, and "keep editing" keeps them', async () => {
+    const w = editing()
+    const builder = w.findComponent(SegmentBuilder)
+    builder.vm.$emit('dirty', true)
+    builder.vm.$emit('cancel')
+    await w.vm.$nextTick()
+    expect(dialog(w).exists()).toBe(true)
+    expect(w.emitted('cancelEdit')).toBeUndefined()
+
+    await w.get('[data-action="keep"]').trigger('click')
+    expect(dialog(w).exists()).toBe(false)
+    expect(w.emitted('cancelEdit')).toBeUndefined()
+  })
+
+  it('Escape in the dialog keeps the changes; "Discard changes" closes the builder', async () => {
+    const w = editing()
+    const builder = w.findComponent(SegmentBuilder)
+    builder.vm.$emit('dirty', true)
+    builder.vm.$emit('cancel')
+    await w.vm.$nextTick()
+    await dialog(w).trigger('keydown', { key: 'Escape' })
+    expect(dialog(w).exists()).toBe(false)
+    expect(w.emitted('cancelEdit')).toBeUndefined()
+
+    builder.vm.$emit('cancel')
+    await w.vm.$nextTick()
+    await w.get('[data-action="discard"]').trigger('click')
+    expect(w.emitted('cancelEdit')).toHaveLength(1)
+    expect(dialog(w).exists()).toBe(false)
   })
 })

@@ -173,6 +173,21 @@ describe('DashboardView on the recorded progress stream', () => {
     expect(card(w, 'sms').text()).toMatch(/waiting for their turn under the 100 messages per second limit/)
   })
 
+  it('keeps showing the live rate while the campaign is still sending', async () => {
+    const w = await mountDashboard()
+    latest().open()
+    await play(w, fixtureEvents().slice(0, 2))
+    expect(w.get(sel(TESTIDS.dashboardStatus)).attributes('data-status')).toBe('sending')
+    expect(text(w, 'sms', TESTIDS.dashboardThroughput)).toMatch(/msg\/s$/)
+  })
+
+  it('says in progress also covers messages waiting for a rate-limit slot, and only while some are', async () => {
+    const w = await mountDashboard()
+    latest().open()
+    await play(w, fixtureEvents())
+    expect(card(w, 'sms').text()).not.toMatch(/waiting for their turn/)
+  })
+
   it('draws a bar whose segments and empty track add up to the channel total', async () => {
     const w = await mountDashboard()
     latest().open()
@@ -232,6 +247,10 @@ describe('DashboardView on the recorded progress stream', () => {
     expect(text(w, 'email', TESTIDS.dashboardDropped)).toBe('1')
     expect(card(w, 'email').text()).toContain('289 of 289 finished')
     expect(card(w, 'email').get('[role="progressbar"]').attributes('aria-valuenow')).toBe('100')
+    // A finished campaign has no live rate: the last one would read as current.
+    expect(text(w, 'sms', TESTIDS.dashboardThroughput)).toBe('—')
+    expect(text(w, 'email', TESTIDS.dashboardThroughput)).toBe('—')
+    expect(w.text()).not.toMatch(/msg\/s/)
 
     const errors = w.get(sel(TESTIDS.dashboardErrors)).text()
     expect(errors).toContain('may have accepted')

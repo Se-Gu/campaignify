@@ -4,19 +4,28 @@
 import type { FieldMeasure, SMSInfo } from '../api/types.ts'
 
 export interface CounterView {
-  /** "165 / 160" */
+  /** the number the limit is checked against: worst case / limit, "165 / 160" */
   main: string
-  /** shown after it when the worst case differs from the template: "template 154" */
+  /** shown after it when the worst case differs from the text as typed: "as written 154" */
   template: string | null
   /** "over by 5", or null while within the limit */
   over: string | null
 }
 
+/**
+ * One sentence on what the counters count, shown once above them. The limit is
+ * checked on the worst case, as the backend does, which can be shorter than the
+ * text as written (a fallback longer than every real value never applies).
+ */
+export const COUNTER_EXPLANATION =
+  'Limits are checked on the worst case: every placeholder filled with the longest value in this audience ' +
+  '(or its fallback), counted in characters. "As written" is the text as typed, for comparison only.'
+
 export function counterView(m: FieldMeasure): CounterView {
   const over = m.worst_case - m.limit
   return {
     main: `${m.worst_case} / ${m.limit}`,
-    template: m.worst_case !== m.length ? `template ${m.length}` : null,
+    template: m.worst_case !== m.length ? `as written ${m.length}` : null,
     over: over > 0 ? `over by ${over}` : null,
   }
 }

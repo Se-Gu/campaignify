@@ -4,13 +4,19 @@ import { computed } from 'vue'
 import { TESTIDS } from '../testids.ts'
 import { barSegments, type ChannelSummary } from './progress.ts'
 
-const props = defineProps<{ summary: ChannelSummary }>()
+const props = defineProps<{
+  summary: ChannelSummary
+  /** the campaign is complete: the figures are final and there is no live rate */
+  final?: boolean
+}>()
 
 const fmt = new Intl.NumberFormat('en')
 const rate = new Intl.NumberFormat('en', { maximumFractionDigits: 1 })
 const label = computed(() => (props.summary.channel === 'sms' ? 'SMS' : 'Email'))
 const percent = computed(() => Math.round(props.summary.fraction * 100))
 const segments = computed(() => barSegments(props.summary).filter((seg) => seg.count > 0))
+/** A finished campaign sends nothing, so its last rate would read as a live one. */
+const throughput = computed(() => (props.final ? '—' : `${rate.format(props.summary.perSecond)} msg/s`))
 const progressText = computed(
   () => `${fmt.format(props.summary.finished)} of ${fmt.format(props.summary.total)} finished`,
 )
@@ -25,8 +31,13 @@ const progressText = computed(
   >
     <div class="card-head">
       <h2>{{ label }}</h2>
-      <span class="muted tabular" :data-testid="TESTIDS.dashboardThroughput">
-        {{ rate.format(summary.perSecond) }} msg/s
+      <span class="muted tabular">
+        <span v-if="final" class="sr-only">No live rate, the campaign is complete </span>
+        <span
+          :data-testid="TESTIDS.dashboardThroughput"
+          :title="final ? 'The campaign is complete: no live rate' : 'Messages sent per second, over the last 5 seconds'"
+          >{{ throughput }}</span
+        >
       </span>
     </div>
 
@@ -62,7 +73,7 @@ const progressText = computed(
           <dd class="tabular ok" :data-testid="TESTIDS.dashboardSent">{{ fmt.format(summary.sent) }}</dd>
         </div>
         <div>
-          <dt title="Failed on a try and waiting for the next one">Retrying</dt>
+          <dt>Retrying</dt>
           <dd class="tabular" :data-testid="TESTIDS.dashboardRetrying">
             {{ fmt.format(summary.retrying) }}
           </dd>
@@ -74,10 +85,15 @@ const progressText = computed(
           </dd>
         </div>
         <div>
-          <dt title="Dropped before sending, e.g. because consent was withdrawn">Skipped</dt>
+          <dt>Skipped</dt>
           <dd class="tabular" :data-testid="TESTIDS.dashboardDropped">{{ fmt.format(summary.skipped) }}</dd>
         </div>
       </dl>
+
+      <p class="muted small legend">
+        Retrying: a try failed and the next one is scheduled. Skipped: dropped before sending, for example because
+        consent was withdrawn.
+      </p>
 
       <dl class="counters inflight">
         <div>
@@ -85,14 +101,13 @@ const progressText = computed(
           <dd class="tabular" data-role="queued">{{ fmt.format(summary.queued) }}</dd>
         </div>
         <div>
-          <dt title="Picked up by a worker. Includes messages waiting for their turn under the rate limit.">
-            In progress
-          </dt>
+          <dt>In progress</dt>
           <dd class="tabular" data-role="in-progress">{{ fmt.format(summary.inProgress) }}</dd>
         </div>
       </dl>
-      <p v-if="summary.inProgress > 0" class="muted small">
-        In progress includes messages waiting for their turn under the 100 messages per second limit.
+      <p v-if="summary.inProgress > 0" class="muted small legend">
+        In progress means a worker has picked the message up. Some of these are being sent right now; the others are
+        waiting for their turn under the 100 messages per second limit.
       </p>
     </template>
   </section>
@@ -135,6 +150,11 @@ const progressText = computed(
   display: grid;
   grid-template-columns: repeat(4, 1fr);
   gap: var(--space-3);
+}
+@media (max-width: 520px) {
+  .counters {
+    grid-template-columns: repeat(2, 1fr);
+  }
 }
 .counters dt {
   font-size: 0.85rem;
