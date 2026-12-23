@@ -15,7 +15,13 @@ export const routes: RouteRecordRaw[] = [
   { path: '/campaigns', redirect: { name: 'campaigns' } },
   // New campaigns start from the brief box on the home page.
   { path: '/campaigns/new', name: 'campaign-new', redirect: { name: 'campaigns' } },
-  { path: '/campaigns/:id', name: 'campaign', component: ComposerView, props: true, meta: { title: 'Campaign' } },
+  {
+    path: '/campaigns/:id',
+    name: 'campaign',
+    component: ComposerView,
+    props: true,
+    meta: { title: 'Review campaign', wide: true },
+  },
   {
     path: '/campaigns/:id/dashboard',
     name: 'campaign-dashboard',

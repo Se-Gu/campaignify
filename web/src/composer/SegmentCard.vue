@@ -206,9 +206,9 @@ const canRetry = computed(() => props.editable && props.error?.code !== 'not_edi
               </p>
               <div class="chips">
                 <template v-for="(c, ci) in g.conditions" :key="ci">
-                  <span v-if="ci > 0" class="joiner">{{ ` ${g.joiner} ` }}</span>
+                  <span v-if="ci > 0" class="joiner" :class="{ quiet: g.joiner === 'AND' }">{{ ` ${g.joiner} ` }}</span>
                   <!-- One line on purpose: the spaces between the parts are the text's own. -->
-                  <span class="chip" :data-type="c.type" :title="conditionSentence(c)"><span class="chip-field">{{ c.field }}</span> <span class="chip-op">{{ c.operator }}</span> <strong class="chip-value">{{ c.value }}</strong><template v-if="c.window">{{ ' ' }}<span class="chip-window">{{ c.window }}</span></template></span>
+                  <span class="chip" :data-type="c.type" :title="conditionSentence(c)"><span class="chip-field">{{ c.field }}</span> <span class="chip-cond"><span class="chip-op">{{ c.operator }}</span> <strong class="chip-value">{{ c.value }}</strong><template v-if="c.window">{{ ' ' }}<span class="chip-window">{{ c.window }}</span></template></span></span>
                 </template>
               </div>
             </div>
@@ -248,20 +248,12 @@ const canRetry = computed(() => props.editable && props.error?.code !== 'not_edi
               </template>
               <template v-else>{{ Math.round(ch.share) }}% of matched</template>
             </dd>
-            <dd class="bar" aria-hidden="true">
-              <span class="bar-reachable" :style="{ width: `${ch.share}%` }" />
-              <span
-                v-for="e in ch.excluded"
-                :key="e.key"
-                :class="`bar-${e.key}`"
-                :style="{ width: `${e.share}%` }"
-              />
-            </dd>
-            <dd>
+            <dd class="excluded-wrap">
+              <span class="muted">Left out:</span>
               <dl class="excluded">
                 <div v-for="e in ch.excluded" :key="e.key" :data-excluded="e.key">
-                  <dt><span class="swatch" :class="`bar-${e.key}`" aria-hidden="true" />{{ e.label }}</dt>
                   <dd class="tabular">{{ fmt.format(e.n) }}</dd>
+                  <dt>{{ e.label.toLowerCase() }}</dt>
                 </div>
               </dl>
             </dd>
@@ -319,12 +311,14 @@ const canRetry = computed(() => props.editable && props.error?.code !== 'not_edi
 }
 .rule {
   display: grid;
-  gap: var(--space-2);
+  gap: var(--space-3);
+}
+.rule h3 {
+  font-size: var(--text-base);
 }
 .groups {
   display: grid;
   gap: var(--space-2);
-  justify-items: start;
 }
 .group {
   display: grid;
@@ -332,121 +326,126 @@ const canRetry = computed(() => props.editable && props.error?.code !== 'not_edi
 }
 .group-label {
   margin: 0;
-  font-size: 0.8rem;
+  font-size: var(--text-sm);
   color: var(--ink-soft);
 }
+/* Conditions as rows: the field on the left, the condition on the right. */
 .chips {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
+  display: grid;
+  border-top: 1px solid var(--line);
 }
 .chip {
-  display: inline-block;
-  padding: var(--space-1) var(--space-3);
-  border-radius: 999px;
-  background: var(--accent-soft);
-  border: 1px solid transparent;
-  line-height: 1.4;
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--space-4);
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--line);
 }
 .chip-field {
-  font-weight: 600;
+  flex: none;
+}
+.chip-cond {
+  text-align: right;
 }
 .chip-op,
 .chip-window {
   color: var(--ink-soft);
 }
 .chip-value {
-  color: var(--accent);
+  font-weight: 600;
 }
 .joiner {
-  font-size: 0.75rem;
-  font-weight: 700;
-  letter-spacing: 0.04em;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: 0.06em;
   color: var(--ink-soft);
+  padding: var(--space-1) 0;
+}
+/* AND is the default reading of a list; only OR needs to be seen. Screen
+   readers still hear every joiner. */
+.joiner.quiet {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 .joiner-groups {
-  padding: 0 var(--space-3);
+  padding: var(--space-1) 0;
 }
 .rule-text {
   margin: 0;
-  font-size: 0.85rem;
+  font-size: var(--text-sm);
+  color: var(--ink-soft);
 }
 .rule-text-only {
   font-size: inherit;
+  color: var(--ink);
 }
 .counts-heading {
+  font-size: var(--text-base);
   margin-bottom: var(--space-2);
 }
+/* Reach as rows: label and number, the share under the number, and what was
+   left out on one line below. */
 .counts {
   margin: 0;
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-  gap: var(--space-3);
+  border-top: 1px solid var(--line);
 }
 .count {
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: var(--space-3) var(--space-4);
   display: grid;
-  align-content: start;
-  gap: var(--space-1);
+  grid-template-columns: 1fr auto;
+  column-gap: var(--space-4);
+  row-gap: 2px;
+  padding: var(--space-3) 0;
+  border-bottom: 1px solid var(--line);
 }
 .count dt {
-  font-size: 0.85rem;
-  color: var(--ink-soft);
+  grid-column: 1;
 }
 .count dd {
   margin: 0;
 }
-.big {
-  font-size: 1.5rem;
-  font-weight: 700;
+.count > .big {
+  grid-column: 2;
+  grid-row: 1;
+  text-align: right;
 }
-.bar {
+.count > .small {
+  grid-column: 2;
+  text-align: right;
+}
+.big {
+  font-size: var(--text-md);
+  font-weight: 650;
+}
+.excluded-wrap {
+  grid-column: 1 / -1;
   display: flex;
-  height: 6px;
-  border-radius: 3px;
-  overflow: hidden;
-  background: var(--line);
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+  font-size: var(--text-sm);
   margin-top: var(--space-1);
 }
-.bar-reachable {
-  background: var(--accent);
-}
-.bar-no_consent {
-  background: #c9a227;
-}
-.bar-invalid_address {
-  background: var(--danger);
-}
-.bar-duplicate_address {
-  background: var(--ink-soft);
-}
 .excluded {
-  margin: var(--space-1) 0 0;
-  display: grid;
-  gap: 2px;
-  font-size: 0.8rem;
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  color: var(--ink-soft);
 }
 .excluded > div {
   display: flex;
-  justify-content: space-between;
-  gap: var(--space-2);
-}
-.excluded dt {
-  display: inline-flex;
-  align-items: center;
   gap: var(--space-1);
-  font-size: inherit;
 }
-.swatch {
-  width: 8px;
-  height: 8px;
-  border-radius: 2px;
+.excluded dd {
+  margin: 0;
+  color: var(--ink);
 }
 .small {
-  font-size: 0.8rem;
+  font-size: var(--text-sm);
 }
 .notice p {
   margin: var(--space-1) 0 0;

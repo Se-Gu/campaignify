@@ -20,6 +20,9 @@ app does, the app wins:
 | Filter, row menus, "Saved", avatar | Left out | No backend behind them |
 | Search | Filters the loaded list in the browser | No search endpoint; the list is small |
 | "Partial failure" status | "Completed · N failed" | The statuses are draft, ready, sending and completed |
+| "Approve & send" button | "Approve version N and send" | The version on the button is what the server checks; it stops approving copy that changed under you |
+| Copy edited in place in the preview | "Edit copy" swaps the preview for the editor with live counters | One editor, one validator; the preview is rendered by the server from saved copy |
+| "From" line in the email | To and Subject only | There is no sender setting |
 
 The case also requires screens the mockups leave out, redesigned to match:
 live copy streaming, character counters checked against worst-case

@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { Send } from '@lucide/vue'
-import { RouterLink, RouterView } from 'vue-router'
+import { RouterLink, RouterView, useRoute } from 'vue-router'
+
+const route = useRoute()
 
 // A same-page anchor would add a history entry the router then has to handle;
 // moving focus does the job.
@@ -21,7 +23,7 @@ function skipToContent() {
       <RouterLink to="/" class="nav-link">Campaigns</RouterLink>
     </nav>
   </header>
-  <main id="main" class="app-main" tabindex="-1">
+  <main id="main" class="app-main" :class="{ wide: route.meta.wide === true }" tabindex="-1">
     <RouterView />
   </main>
 </template>
@@ -67,6 +69,11 @@ function skipToContent() {
   max-width: calc(var(--content-width) + 2 * var(--space-6));
   margin: 0 auto;
   padding: var(--space-7) var(--space-6);
+}
+/* Full-width screens (the review page) lay out their own columns. */
+.app-main.wide {
+  max-width: none;
+  padding: 0;
 }
 .app-main:focus {
   outline: none;
