@@ -1,0 +1,183 @@
+# Test project, driven by the Makefile (`make test`, `test-go`, `test-web`, `e2e`).
+# Self-contained and publishes no host ports, so several checkouts can run it
+# at once under different project names. Only the three cache volumes are
+# shared across projects; the Makefile creates them (they are external here so
+# `down -v` never deletes them).
+
+x-backend: &backend
+  build:
+    context: ./backend
+  environment:
+    DATABASE_URL: postgres://campaignify:campaignify@postgres:5432/campaignify?sslmode=disable
+    VALKEY_ADDR: valkey:6379
+    PROVIDER_URL: http://mockprovider:8090
+
+x-healthcheck: &healthcheck
+  interval: 10s
+  timeout: 3s
+  retries: 5
+  start_period: 60s
+  start_interval: 1s
+
+x-node-env: &node-env
+  npm_config_cache: /cache/npm
+  npm_config_registry: https://registry.npmjs.org/
+  npm_config_audit: "false"
+  npm_config_fund: "false"
+  npm_config_update_notifier: "false"
+
+services:
+  # --- infrastructure, tuned for test speed (durability does not matter) ---
+  postgres:
+    image: postgres:19.0-alpine3.25
+    environment:
+      POSTGRES_USER: campaignify
+      POSTGRES_PASSWORD: campaignify
+      POSTGRES_DB: campaignify
+    command:
+      - postgres
+      - -c
+      - fsync=off
+      - -c
+      - synchronous_commit=off
+      - -c
+      - full_page_writes=off
+      - -c
+      - max_connections=500
+    # Postgres 18+ images keep PGDATA under /var/lib/postgresql/<major>/docker.
+    tmpfs:
+      - /var/lib/postgresql
+    shm_size: 256mb
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD-SHELL", "pg_isready -U campaignify -d campaignify"]
+
+  valkey:
+    image: valkey/valkey:9.2.2-alpine3.25
+    command: ["valkey-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "valkey-cli", "ping"]
+
+  # --- Go: vet + race tests against the real Postgres and Valkey ---
+  gotest:
+    image: golang:1.27.5-trixie
+    working_dir: /src/backend
+    volumes:
+      - .:/src
+      - gomod:/go/pkg/mod
+      - gobuild:/cache/go-build
+    environment:
+      TEST_DATABASE_URL: postgres://campaignify:campaignify@postgres:5432/postgres?sslmode=disable
+      TEST_VALKEY_ADDR: valkey:6379
+      GOFLAGS: -mod=readonly
+      GOTOOLCHAIN: local
+      GOCACHE: /cache/go-build
+      PKG: ${PKG:-./...}
+    command: ["sh", "-c", "go vet $$PKG && go test -race -count=1 $$PKG"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+
+  # --- Web unit tests (typecheck + Vitest) ---
+  webtest:
+    image: node:26.15.1-trixie-slim
+    working_dir: /src/web
+    volumes:
+      - .:/src
+      # node_modules stays in the container: the host is macOS, these are linux builds.
+      - web_node_modules:/src/web/node_modules
+      - npm:/cache/npm
+    environment:
+      <<: *node-env
+    command: ["sh", "-c", "npm ci && npm run typecheck && npm test"]
+
+  # --- full app stack for e2e ---
+  setup:
+    <<: *backend
+    command: ["/app/setup"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  mockprovider:
+    <<: *backend
+    command: ["/app/mockprovider"]
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8090/healthz"]
+
+  api:
+    <<: *backend
+    command: ["/app/api"]
+    depends_on:
+      setup:
+        condition: service_completed_successfully
+      valkey:
+        condition: service_healthy
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+
+  worker:
+    <<: *backend
+    command: ["/app/worker"]
+    deploy:
+      replicas: 2
+    depends_on:
+      setup:
+        condition: service_completed_successfully
+      valkey:
+        condition: service_healthy
+      mockprovider:
+        condition: service_healthy
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8081/healthz"]
+
+  web:
+    build:
+      context: ./web
+    depends_on:
+      api:
+        condition: service_healthy
+      worker:
+        condition: service_healthy
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/healthz"]
+
+  # --- Playwright, official image; its version must equal @playwright/test in web/package.json ---
+  e2e:
+    image: mcr.microsoft.com/playwright:v1.66.1-noble
+    working_dir: /src/web
+    init: true
+    # Chromium needs more than Docker's default 64 MB of /dev/shm.
+    shm_size: 1gb
+    volumes:
+      - .:/src
+      - web_node_modules:/src/web/node_modules
+      - npm:/cache/npm
+    environment:
+      <<: *node-env
+      E2E_BASE_URL: http://web
+      PW_OUTPUT_DIR: /tmp/playwright-results
+      CI: "1"
+    command: ["sh", "-c", "npm ci && npx playwright test"]
+    depends_on:
+      web:
+        condition: service_healthy
+
+volumes:
+  web_node_modules:
+  gomod:
+    name: campaignify-gomod
+    external: true
+  gobuild:
+    name: campaignify-gobuild
+    external: true
+  npm:
+    name: campaignify-npm
+    external: true
