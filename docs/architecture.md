@@ -42,21 +42,32 @@ So the design optimises, in this order, for:
 
 ## 2. Components
 
-```
-                ┌───────────────────────── docker compose ─────────────────────────┐
- browser ──▶ web (nginx: Vue SPA + /api proxy, SSE unbuffered)                      │
-                │                                                                    │
-                ▼                                                                    │
-              api (Go) ──── llm.Client ──▶ Claude API   (or in-process mock LLM)     │
-                │                                                                    │
-                ├──▶ postgres ◀──────┐   users, events, campaigns, messages (queue)  │
-                │                    │                                               │
-                │              worker × 2 (Go) ──▶ valkey (GCRA limiter, pauses)     │
-                │                    │                                               │
-                │                    └──▶ mockprovider (Go): SMS/email, faults,      │
-                │                         idempotency, rate ceiling, /admin/stats    │
-              setup (one-shot): migrations + deterministic seed                      │
-                └────────────────────────────────────────────────────────────────────┘
+```mermaid
+flowchart TB
+  marketer(["Marketer (browser)"])
+  claude(["Claude API<br/>only when ANTHROPIC_API_KEY is set"])
+
+  subgraph compose ["docker compose"]
+    web["web · nginx<br/>Vue SPA + /api proxy, SSE unbuffered"]
+    api["api · Go<br/>HTTP + SSE, rule and content validators,<br/>rule-to-SQL compiler, campaign state machine"]
+    llm{{"llm.Client<br/>Anthropic SDK or in-process mock"}}
+    pg[("postgres<br/>users, events, campaigns, llm_generations,<br/>messages = the queue")]
+    worker["worker × 2 · Go<br/>claim with SKIP LOCKED + lease, consent re-check,<br/>render, retry with backoff, reaper, finaliser"]
+    vk[("valkey<br/>GCRA limiter rl:sms, rl:email<br/>pause:sms, pause:email")]
+    prov["mockprovider · Go<br/>SMS + email, faults, 429 + Retry-After,<br/>Idempotency-Key dedup, 100/s ceiling, /admin/stats"]
+    setup["setup · one-shot<br/>migrations + deterministic seed"]
+  end
+
+  marketer -- "same origin" --> web
+  web --> api
+  api -- "brief, as untrusted input" --> llm
+  llm -. "structured JSON, validated before use" .-> api
+  llm -. "HTTPS" .-> claude
+  api -- "parameterised SQL only<br/>approve = one transaction" --> pg
+  worker -- "claim, lease, outcome by compare-and-set" --> pg
+  worker -- "rate token, pause" --> vk
+  worker -- "POST, Idempotency-Key = message.id" --> prov
+  setup --> pg
 ```
 
 | Component | Responsibility | Does NOT |
@@ -171,11 +182,75 @@ Status semantics follow Insider's:
 4. `GET .../preview?n=3` renders the templates for real sample recipients and
    reports the worst-case rendered lengths and SMS encoding information.
 
+```mermaid
+sequenceDiagram
+  autonumber
+  actor M as Marketer
+  participant W as web (Vue)
+  participant A as api
+  participant L as llm.Client
+  participant DB as postgres
+  M->>W: write brief
+  W->>A: POST /api/campaigns
+  A->>DB: insert campaign (draft)
+  par segment
+    W->>A: POST …/segment/generate
+    A->>L: brief + rule schema (structured output)
+    L-->>A: rule JSON
+    A->>A: validate fields, operators, types, at most 3 groups (repair loop on failure)
+    A->>DB: compiled parameterised SQL, counts per channel after consent
+    A-->>W: rule, rule_text rendered by our code, counts
+  and content
+    W->>A: POST …/content/generate (SSE)
+    A->>L: brief + content schema (streamed)
+    L-->>A: raw JSON text deltas
+    A-->>W: content.delta events (field, text)
+    A->>A: validate placeholders and worst-case rendered lengths
+    A-->>W: content.done, or content.reset then a repair attempt, or content.error
+  end
+  M->>W: preview for sample recipients, edit (same validators server-side)
+```
+
 The generation runs inside the request's context. If the client disconnects,
 the call is cancelled and the campaign stays `draft`, so the user can
 regenerate. That trade-off is documented.
 
 ## 6. Flow B: approval to delivery
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor M as Marketer
+  participant A as api
+  participant DB as postgres
+  participant Wk as worker × 2
+  participant V as valkey
+  participant P as mockprovider
+  M->>A: POST …/approve with the version reviewed
+  A->>DB: one transaction: ready to sending if version matches, INSERT messages ON CONFLICT DO NOTHING
+  A-->>M: 200 (same result on a repeat) or 409 (changed since reviewed)
+  loop every worker, per channel
+    Wk->>DB: claim batch FOR UPDATE SKIP LOCKED, lease 30 s, attempts + 1
+    Wk->>V: wait while the channel is paused, then take a GCRA token
+    Wk->>DB: re-read consent and address
+    alt no longer reachable
+      Wk->>DB: dropped (consent_revoked)
+    else reachable
+      Wk->>P: POST with Idempotency-Key = message.id
+      alt 2xx
+        Wk->>DB: sent (update fenced by lease owner)
+      else 429 + Retry-After
+        Wk->>V: pause the channel for Retry-After
+        Wk->>DB: retrying at now + Retry-After
+      else 5xx, timeout, or reset after the request was written
+        Wk->>DB: retrying with backoff + jitter, same key
+      else other 4xx
+        Wk->>DB: failed
+      end
+    end
+  end
+  A-->>M: SSE progress snapshot per channel every 500 ms
+```
 
 ### 6.1 Approve: atomic and idempotent
 
@@ -227,6 +302,22 @@ finaliser:     sending campaigns with no queued/sending/retrying messages → 'c
 | timeout, connection reset, EOF **after the request was written** | **ambiguous**: may have been accepted | retry with the **same** idempotency key; the provider dedups |
 | other 4xx | permanent | `failed` |
 | attempts or deadline exhausted | | `failed`, or `unknown` if the last error was ambiguous (it may have been delivered; never resent with a new key) |
+
+```mermaid
+stateDiagram-v2
+  [*] --> queued: approve, reachable recipients only
+  queued --> sending: claimed with a lease
+  retrying --> sending: claimed when next_attempt_at is due
+  sending --> sent: 2xx
+  sending --> retrying: 429, 5xx, timeout, reset, or lease expired (reaper)
+  sending --> dropped: consent revoked before the send
+  sending --> failed: other 4xx, or attempts or deadline exhausted
+  sending --> unknown: exhausted after an ambiguous last attempt
+  sent --> [*]
+  failed --> [*]
+  dropped --> [*]
+  unknown --> [*]
+```
 
 - **Backoff:** exponential with full jitter (base 1 s, cap 60 s). Attempts and
   the deadline are configurable (default 5 attempts, 1 h). Insider's SMS
