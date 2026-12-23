@@ -15,8 +15,11 @@ import (
 	"github.com/Se-Gu/campaignify/backend/internal/campaign"
 )
 
-// MaxBodyBytes caps every request body.
-const MaxBodyBytes = 1 << 20
+// MaxBodyBytes caps every request body: 64 KiB. The largest legitimate body
+// is an edited copy (an email body is at most 2000 characters), so this is
+// generous, and a client cannot make the server buffer megabytes. An
+// oversized body is a 400 invalid_request (docs/api.md lists no 413).
+const MaxBodyBytes = 64 << 10
 
 // Options tune the handler. Zero values take the contract's defaults.
 type Options struct {
@@ -66,7 +69,23 @@ func New(svc campaign.Service, log *slog.Logger, opts Options) http.Handler {
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusNotFound, ErrorResponse{Error: ErrorBody{Code: CodeNotFound, Message: "no such endpoint"}})
 	})
-	return mux
+	return limitBodies(mux)
+}
+
+// limitBodies rejects a request that declares a body over MaxBodyBytes
+// before any handler runs, including handlers that never read their body.
+// A body of unknown length (chunked) is capped where it is read, by
+// decode and rawBody.
+func limitBodies(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.ContentLength > MaxBodyBytes {
+			w.Header().Set("Connection", "close") // the unread body is not drained
+			writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: ErrorBody{Code: CodeInvalidRequest,
+				Message: fmt.Sprintf("the request body is over %d bytes", MaxBodyBytes)}})
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (h *handler) segmentSchema(w http.ResponseWriter, _ *http.Request) {
