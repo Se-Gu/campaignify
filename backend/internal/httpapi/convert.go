@@ -67,6 +67,28 @@ func approveDTO(a campaign.ApproveResult) ApproveResponse {
 	}
 }
 
+func previewDTO(p campaign.Preview) PreviewResponse {
+	r := PreviewResponse{Samples: make([]PreviewSample, 0, len(p.Samples)), Measurement: p.Measurement}
+	if r.Measurement.SMSInfo.NonGSM == nil {
+		r.Measurement.SMSInfo.NonGSM = []string{}
+	}
+	for _, s := range p.Samples {
+		ps := PreviewSample{UserID: s.UserID, Name: s.Name, City: s.City}
+		if s.SMS != nil {
+			ps.SMS = &PreviewSMS{Text: s.SMS.Text, Length: s.SMS.Length, Encoding: string(s.SMS.Encoding), Parts: s.SMS.Parts}
+		}
+		if s.Email != nil {
+			ps.Email = &PreviewEmail{Subject: s.Email.Subject, SubjectLength: s.Email.SubjectLength, Body: s.Email.Body, HTML: s.Email.HTML}
+		}
+		r.Samples = append(r.Samples, ps)
+	}
+	return r
+}
+
+func consentDTO(c campaign.Consent) ConsentResponse {
+	return ConsentResponse{UserID: c.UserID, GDPROptin: c.GDPR, SMSOptin: c.SMS, EmailOptin: c.Email, UpdatedAt: c.UpdatedAt.UTC()}
+}
+
 func progressDTO(p campaign.ProgressSnapshot) ProgressResponse {
 	r := ProgressResponse{
 		CampaignID:   p.CampaignID.String(),

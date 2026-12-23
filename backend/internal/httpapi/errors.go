@@ -40,7 +40,8 @@ func errorFor(err error, ec errContext) (int, ErrorBody) {
 	case errors.Is(err, campaign.ErrNotEditable):
 		return http.StatusConflict, ErrorBody{Code: CodeNotEditable, Message: campaign.ErrNotEditable.Error()}
 	case errors.Is(err, campaign.ErrNotReady):
-		return http.StatusConflict, ErrorBody{Code: CodeNotReady, Message: campaign.ErrNotReady.Error()}
+		// The service may add why (the validator's errors, or "no copy yet").
+		return http.StatusConflict, ErrorBody{Code: CodeNotReady, Message: err.Error()}
 	case errors.Is(err, campaign.ErrVersionConflict):
 		// The service adds the reviewed and current versions to the message.
 		return http.StatusConflict, ErrorBody{Code: CodeVersionConflict, Message: err.Error()}
