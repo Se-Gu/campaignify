@@ -540,3 +540,38 @@ Three changes to the Wave 0 contracts, found while merging Wave 1.
   channel with a cap on overlapping pauses, or to adapt the rate down.
 - **Decided by:** proposed by the W5-delivery agent; the transport fix by
   Claude at Gate 5.
+
+## D24. Operations details settled in Wave 6
+
+- **Context:** architecture §6.6 lists the metrics and health checks but not
+  which process produces each one, how queue depth is measured, or how large
+  a request body may be.
+- **Decisions:**
+  - **Each process exports what it updates.** api and worker register the
+    same metric set; LLM metrics come from the api (the worker never talks to
+    the LLM), delivery and rate-limit metrics from the worker.
+  - **Queue depth is sampled by the api** from Postgres every 5 s: messages
+    still `queued`, `sending` or `retrying` in campaigns that are `sending`.
+    A channel with nothing pending is set to 0. Only one sampler runs, so two
+    worker replicas do not report the same queue twice.
+  - **LLM metrics are counted in `generation`**, once per attempt, so repairs
+    show up. The labels stay bounded (kind, outcome, validation code).
+  - **Body limit 64 KiB**, rejected before any handler runs, as 400
+    `invalid_request`: the frozen API has no 413. The largest legitimate body
+    is an edited copy of a few KB.
+  - **Recent errors** show each failing message once, in its current state,
+    newest change first, at most 10. There is no attempt log to read from.
+  - **No metric for limiter-down snoozes:** adding one would change the
+    frozen metric list. The snooze is logged and `/readyz` reports Valkey
+    down.
+- **Alternatives:** count queue depth from the worker's own transitions (no
+  polling, but every replica would need to agree on a shared gauge); a 413
+  for large bodies (needs a contract change for little gain).
+- **Consequences:** the sampler is one aggregate query every 5 s whose cost
+  grows with the messages pending in sending campaigns. Past that, keep a
+  counter per channel in Valkey, updated on each transition. The recent
+  errors panel cannot show the history of one message's retries.
+- **Decided by:** the W6-backend agent proposed these; Claude accepted them at
+  Gate 6. The `generation` change was outside the card's owned paths and was
+  accepted at review because metrics belong where attempts are made.
+

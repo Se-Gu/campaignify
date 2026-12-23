@@ -78,8 +78,14 @@ Current state, kept up to date as each wave lands:
   `confirm` dialog. The preview shows plain text, not the rendered email
   HTML. In `npm run dev` fixture mode every edit returns the same fixture
   campaign, so edits appear not to stick there (the real stack is fine).
-- **Operations:** no `/metrics` endpoint on the api yet (Wave 6); the
-  worker's `/readyz` checks Postgres and Valkey.
+- **Operations:** api (`:8080`) and worker (`:8081`) each serve `/metrics`
+  with the series that process updates: LLM metrics and `queue_depth` come
+  from the api, which samples pending messages from Postgres every 5 s;
+  delivery, provider and rate-limit metrics come from the worker. Both
+  `/readyz` endpoints check Postgres and Valkey. A request body over 64 KiB
+  gets 400 `invalid_request`. A job snoozed because Valkey is down is logged
+  but has no metric of its own. The dashboard's "recent problems" lists each
+  message once, in its current state, not every failed attempt.
 - **Seed:** a volume seeded before Wave 2 holds the old 30-user seed; run
   `docker compose down -v` once to get the 5,000-user seed.
 - **No authentication** (D16): anyone who can reach the app can approve a

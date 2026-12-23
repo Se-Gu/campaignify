@@ -996,6 +996,32 @@ default and harsh faults with 0 duplicates and a peak of at most 92/s
   - the dashboard against the recorded progress stream;
   - every state is covered.
 
+### Gate 6
+
+Every-gate steps.
+
+**Gate 6 result.** Both branches passed wave-check. W6-backend passed its
+tests first time. W6-web had 14 failing dashboard tests with one cause: the
+spec read the recorded stream through jsdom's `URL`, which `readFileSync`
+refuses; fixed on the branch with Node's `URL`. W6-backend also edited
+`generation` (outside its owned paths) to count LLM attempts; accepted (D24).
+The main session wired `/metrics` into api and worker, the Valkey check into
+the api's `/readyz`, and the queue-depth sampler into the api. `make test`
+green.
+
+On a clean stack, a whole-base campaign (5,384 messages) showed
+`queue_depth` falling from the api, worker delivery metrics and progress
+snapshots with throughput, then completed with 0 duplicates and a peak of
+93/91 per second. Stopping Valkey turned `/readyz` to 503; starting it again
+restored 200. UI walk passed: dashboard, campaign list, link to a dashboard,
+0 console errors.
+
+**Carried into Wave 7:**
+
+- `W7-web-polish`: links use the browser's default blue; a completed
+  campaign still shows its last throughput ("1 msg/s"); unknown routes such
+  as `/campaigns` render a blank page.
+
 ## 10. Wave 7: evals and polish
 
 ### W7-eval
