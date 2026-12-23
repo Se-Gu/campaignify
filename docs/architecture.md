@@ -49,7 +49,7 @@ So the design optimises, in this order, for:
 ```mermaid
 flowchart TB
   marketer(["Marketer (browser)"])
-  claude(["Claude API<br/>only when ANTHROPIC_API_KEY is set"])
+  claude(["Claude API (or a gateway, D27)<br/>only when a key is set"])
 
   subgraph compose ["docker compose"]
     web["web · nginx<br/>Vue SPA + /api proxy, SSE unbuffered"]
@@ -533,6 +533,9 @@ recursion, which is exactly what structured outputs permit.
   is configurable; on Opus 5.5 thinking can't be turned off, so effort is the
   speed lever. A cheaper model (Sonnet/Haiku 5.5) replaces it **only if the
   eval shows equal rule and copy accuracy**.
+- Endpoint: Anthropic's API by default; `ANTHROPIC_BASE_URL` with
+  `ANTHROPIC_AUTH_TOKEN` (a Bearer token) points the same client at an
+  Anthropic-compatible gateway such as OpenRouter (D27).
 - Prompts live in versioned files (`prompts/segment.v1.md`, `content.v1.md`).
   The version and model are stored on each `llm_generations` row.
 
@@ -571,8 +574,9 @@ behaving:
   delays**, so streaming, extraction, validation and repair all run the real
   code path. Tests can script it: invalid JSON, a too-long SMS
   then a fixed one, refusal, max_tokens, timeout. It is selected automatically
-  when `ANTHROPIC_API_KEY` is empty (`LLM_PROVIDER=mock|anthropic` overrides).
-- **Eval set:** `evals/cases/*.yaml`, about 20 cases. Each has a brief, a gold
+  when neither `ANTHROPIC_API_KEY` nor `ANTHROPIC_AUTH_TOKEN` is set
+  (`LLM_PROVIDER=mock|anthropic` overrides).
+- **Eval set:** `evals/cases/*.yaml`, 27 cases. Each has a brief, a gold
   rule and content expectations. Categories:
   - basic;
   - variations (cities, windows, purchase counts, OR groups);

@@ -14,7 +14,9 @@ Calling Claude is not enough. Its output has to be made reliable.
 - Channel limits: SMS at most 160 characters, email subject at most 80
   characters. Placeholders such as `{{first_name}}` are supported.
 - SMS and email content streams to the screen as it is generated.
-- The API key comes from `ANTHROPIC_API_KEY`, and `.env.example` is committed.
+- The API key comes from `ANTHROPIC_API_KEY` (or, through a gateway,
+  `ANTHROPIC_AUTH_TOKEN` with `ANTHROPIC_BASE_URL`, D27), and `.env.example`
+  is committed.
   With no key, the app runs end to end on a mock LLM, and every test runs on the
   mock.
 

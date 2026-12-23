@@ -22,6 +22,11 @@ docker compose up --build -d --wait
 Open http://localhost:8080 (set `WEB_PORT` to change the port). Settings are
 listed in [.env.example](.env.example).
 
+To use Claude instead of the mock, copy `.env.example` to `.env` and set
+`ANTHROPIC_API_KEY`, or, for Claude through an Anthropic-compatible gateway
+such as OpenRouter, `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN` and the
+gateway's model name (D27). Then run the same `docker compose up` command.
+
 ## Test it
 
 ```sh
@@ -29,7 +34,8 @@ make test   # Go (vet + race), web unit tests, then the Playwright e2e tests
 make eval   # the eval set (evals/cases) on the dev stack; writes evals/reports/
 ```
 
-`make eval` uses the mock LLM unless `ANTHROPIC_API_KEY` is set.
+`make eval` uses the mock LLM unless a key (`ANTHROPIC_API_KEY` or
+`ANTHROPIC_AUTH_TOKEN`) is set; `make test` always uses the mock.
 
 Everything runs in containers against real Postgres and Valkey. The first run
 downloads about 2 GB (the Playwright image).
@@ -46,6 +52,47 @@ one job per message. Workers send with the message ID as the idempotency key.
 
 Details: [docs/architecture.md](docs/architecture.md). Decisions and the
 alternatives weighed: [DECISIONS.md](DECISIONS.md). API: [docs/api.md](docs/api.md).
+
+## How it is verified
+
+All of it runs in `make test`, on the mock LLM, against real Postgres, Valkey
+and the mock provider:
+
+- **Delivery** (`backend/test/reliability/`): three workers against a faulty
+  provider (5xx, 429 with `Retry-After` in both formats, dropped responses
+  after accepting), with the provider's own log as the oracle: no message
+  delivered twice, at most 100 per second per channel as the provider
+  measured it, duplicate jobs for one message, consent revoked mid-send, a
+  worker killed mid-campaign. Concurrent approvals of one campaign snapshot
+  the audience once (`backend/internal/campaign`).
+- **Hostile input** (`backend/test/adversarial/`): hostile model output
+  (SQL-like values, unknown fields and placeholders, consent overrides, URLs,
+  HTML), injection briefs, Unicode at the length limits, garbage
+  `Retry-After`, malformed request bodies, contradictory rules. It found
+  four bugs, each fixed with its test (implementation plan, Gate 7).
+- **The UI** (`web/e2e/`): one Playwright test walks the whole flow: brief,
+  segment, streamed copy, builder edit, stale-copy banner, preview, a
+  double-clicked approve that must send one request, and the dashboard to
+  completion. Vitest covers the stream parser, counters and views.
+- **The LLM layer** (`evals/`): 27 cases graded by running the gold and the
+  generated rule on the seeded database and comparing who receives a message.
+  `make test` runs the harness on the mock; the real-model numbers are below.
+
+On a full stack with two worker containers, 5,384 messages completed with
+0 duplicates under both default and heavy provider faults, with a peak of at
+most 92 per second per channel (D23).
+
+## How it was built with AI
+
+Claude Code built this, steered by the author. The author set the
+architecture questions and answered them, approved the plan, and decided
+every contract change (the "Decided by" lines in DECISIONS.md). Work went in
+waves ([implementation plan](docs/implementation-plan.md)): parallel agents
+(Claude Sonnet 5.5) wrote code in separate worktrees and could only compile;
+the main session (Claude Opus 5.5) ran every test at a gate, merged, and
+fixed what the tests found. Each gate's findings are written up in the plan.
+The raw session records, masked for privacy only, are in
+[ai-sessions/](ai-sessions/README.md).
 
 ## Real Claude API
 
@@ -104,7 +151,7 @@ Current state, kept up to date as each wave lands:
   2% of requests throttled at 1.5 s, 5,384 messages took about 5 minutes
   instead of about 32 s. Retried and snoozed jobs resume on River's
   scheduler tick, not at the exact moment. While waiting for a rate-limit
-  token a message shows as `sending`.
+  token a message shows as `sending` (the dashboard explains this).
 - **UI:** the brief limit (2,000 characters) and the "100 messages per
   second" note are fixed in the UI because no endpoint returns them; both
   match the backend. The preview shows the email as text, not rendered
@@ -118,8 +165,6 @@ Current state, kept up to date as each wave lands:
   gets 400 `invalid_request`. A job snoozed because Valkey is down is logged
   but has no metric of its own. The dashboard's "recent problems" lists each
   message once, in its current state, not every failed attempt.
-- **Seed:** a volume seeded before Wave 2 holds the old 30-user seed; run
-  `docker compose down -v` once to get the 5,000-user seed.
 - **No authentication** (D16): anyone who can reach the app can approve a
   campaign. Bodies must be `application/json`, so another site cannot approve
   through a plain form post (D26), but it can still start a generation (an

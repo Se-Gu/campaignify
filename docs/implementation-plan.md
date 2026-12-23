@@ -1163,6 +1163,23 @@ unknown paths show "Page not found", 0 console errors.
   1. the final session export;
   2. `.claude/rules/submission-checklist.md`.
 
+**Wave 8 result (2026-12-23).**
+
+- **Real API:** the user had no Anthropic key, only an OpenRouter key, so
+  the eval ran on Claude Opus 5.5 through OpenRouter's Anthropic-compatible
+  endpoint (D27): 26 of 27, reports in `evals/reports/`.
+- **Fresh clone** over HTTPS with no credentials (so the repo is public), no
+  `.env`: app images built with `--no-cache`, `docker compose up --wait`
+  healthy, the UI and API answered and a segment was generated on the mock;
+  `make test` green (Go including adversarial and reliability, web 317, e2e
+  2). Docker's base images and shared caches were already on the machine.
+- **Secrets:** no key patterns and no `.env` in the git history; the real
+  gateway key appears in neither the history, `ai-sessions/` nor the raw
+  transcripts (checked by count, never printed).
+- **Docs:** README gained setup for Claude, "How it is verified" and "How it
+  was built with AI"; README, CLAUDE.md, the architecture and the rules were
+  checked against the code.
+
 **Optional bonus wave:** only on the user's go, after Wave 8.
 
 ## 12. Risks
