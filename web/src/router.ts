@@ -7,9 +7,12 @@ import {
 import CampaignListView from './views/CampaignListView.vue'
 import ComposerView from './views/ComposerView.vue'
 import DashboardView from './views/DashboardView.vue'
+import NotFoundView from './views/NotFoundView.vue'
 
 export const routes: RouteRecordRaw[] = [
   { path: '/', name: 'campaigns', component: CampaignListView },
+  // The list lives at "/"; people type "/campaigns" anyway.
+  { path: '/campaigns', redirect: { name: 'campaigns' } },
   { path: '/campaigns/new', name: 'campaign-new', component: ComposerView },
   { path: '/campaigns/:id', name: 'campaign', component: ComposerView, props: true },
   {
@@ -18,6 +21,7 @@ export const routes: RouteRecordRaw[] = [
     component: DashboardView,
     props: true,
   },
+  { path: '/:rest(.*)*', name: 'not-found', component: NotFoundView },
 ]
 
 // History is injectable so tests can use createMemoryHistory().

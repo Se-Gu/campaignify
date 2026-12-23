@@ -4,6 +4,7 @@ import { createAppRouter } from './router.ts'
 import CampaignListView from './views/CampaignListView.vue'
 import ComposerView from './views/ComposerView.vue'
 import DashboardView from './views/DashboardView.vue'
+import NotFoundView from './views/NotFoundView.vue'
 
 describe('router', () => {
   const router = createAppRouter(createMemoryHistory())
@@ -24,7 +25,19 @@ describe('router', () => {
     expect(router.resolve('/campaigns/new').name).toBe('campaign-new')
   })
 
-  it('matches nothing for an unknown path', () => {
-    expect(router.resolve('/nope').matched).toHaveLength(0)
+  it.each(['/nope', '/campaigns/c-123/nope', '/campaigns/c-123/dashboard/extra'])(
+    'shows the not-found view for the unknown path %s',
+    (path) => {
+      const resolved = router.resolve(path)
+      expect(resolved.name).toBe('not-found')
+      expect(resolved.matched.at(-1)?.components?.default).toBe(NotFoundView)
+    },
+  )
+
+  it('redirects /campaigns to the list', async () => {
+    const r = createAppRouter(createMemoryHistory())
+    await r.push('/campaigns')
+    expect(r.currentRoute.value.name).toBe('campaigns')
+    expect(r.currentRoute.value.path).toBe('/')
   })
 })
