@@ -248,16 +248,6 @@ func (p *provider) inflightOf(worker string) int {
 	return p.inflight[worker]
 }
 
-func (p *provider) inflightTotal() int {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	n := 0
-	for _, v := range p.inflight {
-		n += v
-	}
-	return n
-}
-
 // arrivals lists the arrival times of every send request on ch.
 func (p *provider) arrivals(ch channel.Channel) []time.Time {
 	var out []time.Time

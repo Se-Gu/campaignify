@@ -412,7 +412,7 @@ A user is **reachable** on a channel when all of these hold:
 |---|---|
 | Not reachable at approval | Not enqueued for that channel. The UI shows "excluded: no SMS consent (n)". |
 | Consent revoked **after** approval, before the send | Re-checked at send time, then `dropped (consent_revoked)`. The dashboard counts it. This matches Insider ("checks … the latest consent status" before sending). |
-| Revoked after the provider accepted | It can't be recalled (inherent). The window is milliseconds. Documented. |
+| Revoked after the send-time check, or after the provider accepted | Sent: the check is the last read before the POST, and a delivery can't be recalled (inherent). The window between the check and the provider's answer is milliseconds. Documented. |
 | Consent granted after approval | Not added. The audience is a snapshot at approval. Documented. |
 
 The consent fields are **not part of the rule schema the model sees**. The model

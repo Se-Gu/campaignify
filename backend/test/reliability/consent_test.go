@@ -96,8 +96,15 @@ func TestConsentRevokedAfterEnqueueIsDroppedAndNeverReachesProvider(t *testing.T
 //
 // The provider fails every request with a 500 (without recording anything)
 // until the test opens the gate, so every message sits in retrying. Consent is
-// revoked, the provider is quiet, and only then does the gate open: any
-// request for a revoked message after that moment is a consent breach.
+// revoked, and the gate stays closed until every revoked message is dropped,
+// which only a consent re-check on retry can do. Then the gate opens: any
+// request for a revoked message after that is a consent breach.
+//
+// An attempt that read consent just before the revocation committed may still
+// reach the provider after it (the check-to-send window, milliseconds, D7);
+// with the gate closed it gets a 500 and its retry drops it. An earlier version
+// of this test opened the gate as soon as the provider was idle, which missed
+// a worker between its check and its POST, and failed now and then.
 func TestConsentRevokedWhileRetryingIsDropped(t *testing.T) {
 	cfg := fastConfig()
 	// The gate stays closed for several retries: enough attempts, and a
@@ -131,12 +138,24 @@ func TestConsentRevokedWhileRetryingIsDropped(t *testing.T) {
 		return n == 2*consentUsers
 	})
 	e.revokeConsent()
-	revokedAt := time.Now()
-	waitFor(t, 10*time.Second, "no request in flight at the provider", func() bool {
-		return e.prov.inflightTotal() == 0
+	revoked := 0
+	for _, m := range e.messages(camp) {
+		if consentRevoked(m) {
+			revoked++
+		}
+	}
+	waitFor(t, 60*time.Second, "every revoked message to be dropped while the provider still fails", func() bool {
+		var n int
+		if err := e.pool.QueryRow(context.Background(),
+			`SELECT count(*) FROM messages WHERE campaign_id = $1
+			   AND status = 'dropped' AND drop_reason = 'consent_revoked'`, camp).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n == revoked
 	})
+	gateOpen := time.Now()
 	e.prov.setBehaviour(nil) // open the gate: the mock provider accepts again
 
 	e.waitAllFinal(camp, 2*consentUsers, 3*time.Minute)
-	e.assertConsentHonoured(e.messages(camp), revokedAt)
+	e.assertConsentHonoured(e.messages(camp), gateOpen)
 }
