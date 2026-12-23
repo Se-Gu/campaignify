@@ -279,6 +279,15 @@ func (s *service) GenerateContent(ctx context.Context, id uuid.UUID, emit func(g
 	if c.Segment == nil {
 		return Campaign{}, ErrNoValidSegment
 	}
+	// The copy is written for the audience the stored rule selects, so the
+	// rule must still pass the validator (reference data or the validator
+	// itself may have changed since it was saved). Otherwise there is no
+	// valid segment to write for.
+	if errs := s.seg.Validate(c.Segment.Rule); len(errs) > 0 {
+		s.log.WarnContext(ctx, "stored segment rule no longer validates",
+			slog.String("campaign_id", id.String()), slog.String("errors", errs.Error()))
+		return Campaign{}, ErrNoValidSegment
+	}
 	lengths, err := s.seg.PlaceholderMaxLengths(ctx, s.pool, c.Segment.Rule, s.clock.Now())
 	if err != nil {
 		return Campaign{}, fmt.Errorf("placeholder lengths: %w", err)
