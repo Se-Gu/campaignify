@@ -10,6 +10,7 @@ import (
 
 	"github.com/Se-Gu/campaignify/backend/internal/campaign"
 	"github.com/Se-Gu/campaignify/backend/internal/channel"
+	"github.com/Se-Gu/campaignify/backend/internal/content"
 	"github.com/Se-Gu/campaignify/backend/internal/platform"
 	"github.com/Se-Gu/campaignify/backend/internal/progress"
 	"github.com/Se-Gu/campaignify/backend/internal/segment"
@@ -33,7 +34,7 @@ func TestApproveWithTheRealSegmentEngine(t *testing.T) {
 	clock := platform.NewFakeClock(t0)
 	svc, err := campaign.New(campaign.Deps{
 		Pool: pool, River: rc, Generation: e.gen, Segments: segment.NewEngine(),
-		Progress: progress.New(pool, clock), Clock: clock, SendDeadline: time.Hour,
+		Content: content.NewEngine(nil), Progress: progress.New(pool, clock), Clock: clock, SendDeadline: time.Hour,
 	})
 	if err != nil {
 		t.Fatal(err)

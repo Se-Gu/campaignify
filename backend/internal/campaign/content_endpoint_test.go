@@ -65,7 +65,7 @@ func serviceOver(t *testing.T, e env, gen generation.Service, seg segment.Engine
 		t.Fatal(err)
 	}
 	svc, err := campaign.New(campaign.Deps{
-		Pool: e.pool, River: rc, Generation: gen, Segments: seg,
+		Pool: e.pool, River: rc, Generation: gen, Segments: seg, Content: content.NewEngine(nil),
 		Progress: progress.New(e.pool, e.clock), Clock: e.clock, SendDeadline: time.Hour,
 	})
 	if err != nil {

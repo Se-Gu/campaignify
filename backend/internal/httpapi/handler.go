@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/google/uuid"
@@ -55,9 +56,13 @@ func New(svc campaign.Service, log *slog.Logger, opts Options) http.Handler {
 	mux.HandleFunc("POST /api/campaigns", h.create)
 	mux.HandleFunc("GET /api/campaigns/{id}", h.get)
 	mux.HandleFunc("POST /api/campaigns/{id}/segment/generate", h.generateSegment)
+	mux.HandleFunc("PUT /api/campaigns/{id}/segment", h.updateSegment)
 	mux.HandleFunc("POST /api/campaigns/{id}/content/generate", h.generateContent)
+	mux.HandleFunc("PUT /api/campaigns/{id}/content", h.updateContent)
+	mux.HandleFunc("GET /api/campaigns/{id}/preview", h.preview)
 	mux.HandleFunc("POST /api/campaigns/{id}/approve", h.approve)
 	mux.HandleFunc("GET /api/campaigns/{id}/progress", h.progress)
+	mux.HandleFunc("PATCH /api/users/{id}/consent", h.setConsent)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusNotFound, ErrorResponse{Error: ErrorBody{Code: CodeNotFound, Message: "no such endpoint"}})
 	})
@@ -120,6 +125,90 @@ func (h *handler) generateSegment(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, campaignDTO(c))
 }
 
+// updateSegment hands the body to the service undecoded: the segment's own
+// strict decoder reports problems as field errors (422), not as 400.
+func (h *handler) updateSegment(w http.ResponseWriter, r *http.Request) {
+	id, ok := h.campaignID(w, r)
+	if !ok {
+		return
+	}
+	raw, ok := h.rawBody(w, r)
+	if !ok {
+		return
+	}
+	c, err := h.svc.UpdateSegment(r.Context(), id, raw)
+	if err != nil {
+		h.fail(w, r, err, ctxSegment)
+		return
+	}
+	writeJSON(w, http.StatusOK, campaignDTO(c))
+}
+
+// updateContent is updateSegment's counterpart for the copy.
+func (h *handler) updateContent(w http.ResponseWriter, r *http.Request) {
+	id, ok := h.campaignID(w, r)
+	if !ok {
+		return
+	}
+	raw, ok := h.rawBody(w, r)
+	if !ok {
+		return
+	}
+	c, err := h.svc.UpdateContent(r.Context(), id, raw)
+	if err != nil {
+		h.fail(w, r, err, ctxContent)
+		return
+	}
+	writeJSON(w, http.StatusOK, campaignDTO(c))
+}
+
+// DefaultPreviewSamples is how many recipients a preview renders without ?n=.
+const DefaultPreviewSamples = 3
+
+func (h *handler) preview(w http.ResponseWriter, r *http.Request) {
+	id, ok := h.campaignID(w, r)
+	if !ok {
+		return
+	}
+	n := DefaultPreviewSamples
+	if q := r.URL.Query().Get("n"); q != "" {
+		v, err := strconv.Atoi(q)
+		if err != nil || v < 1 || v > campaign.MaxPreviewSamples {
+			writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: ErrorBody{Code: CodeInvalidRequest,
+				Message: fmt.Sprintf("n must be a whole number from 1 to %d", campaign.MaxPreviewSamples)}})
+			return
+		}
+		n = v
+	}
+	p, err := h.svc.Preview(r.Context(), id, n)
+	if err != nil {
+		h.fail(w, r, err, ctxOther)
+		return
+	}
+	writeJSON(w, http.StatusOK, previewDTO(p))
+}
+
+func (h *handler) setConsent(w http.ResponseWriter, r *http.Request) {
+	userID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: ErrorBody{
+			Code: CodeInvalidRequest, Message: "the user id is not a whole number"}})
+		return
+	}
+	var req ConsentRequest
+	if !h.decode(w, r, &req) {
+		return
+	}
+	c, err := h.svc.SetConsent(r.Context(), userID, campaign.ConsentPatch{
+		GDPR: req.GDPROptin, SMS: req.SMSOptin, Email: req.EmailOptin,
+	})
+	if err != nil {
+		h.fail(w, r, err, ctxOther)
+		return
+	}
+	writeJSON(w, http.StatusOK, consentDTO(c))
+}
+
 func (h *handler) approve(w http.ResponseWriter, r *http.Request) {
 	id, ok := h.campaignID(w, r)
 	if !ok {
@@ -152,6 +241,21 @@ func (h *handler) campaignID(w http.ResponseWriter, r *http.Request) (uuid.UUID,
 		return uuid.UUID{}, false
 	}
 	return id, true
+}
+
+// rawBody reads a size-capped body for the service to decode itself.
+func (h *handler) rawBody(w http.ResponseWriter, r *http.Request) (json.RawMessage, bool) {
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, MaxBodyBytes))
+	if err == nil {
+		return raw, true
+	}
+	msg := "the request body could not be read"
+	var maxErr *http.MaxBytesError
+	if errors.As(err, &maxErr) {
+		msg = fmt.Sprintf("the request body is over %d bytes", MaxBodyBytes)
+	}
+	writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: ErrorBody{Code: CodeInvalidRequest, Message: msg}})
+	return nil, false
 }
 
 // decode reads a JSON body strictly: unknown fields, trailing data and

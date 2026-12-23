@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -42,9 +43,13 @@ type Deps struct {
 	River      *river.Client[pgx.Tx]
 	Generation generation.Service
 	Segments   segment.Engine
-	Progress   ProgressSource
-	Clock      platform.Clock
-	Log        *slog.Logger
+	// Content validates, measures and renders copy: human edits (PUT
+	// content), the preview and the approval-time check all go through it,
+	// the same engine that validates model output (architecture §7.3).
+	Content  content.Engine
+	Progress ProgressSource
+	Clock    platform.Clock
+	Log      *slog.Logger
 	// SendDeadline is how long after approval a message may still be sent
 	// (SEND_DEADLINE); it becomes messages.deadline_at.
 	SendDeadline time.Duration
@@ -55,6 +60,7 @@ type service struct {
 	river    *river.Client[pgx.Tx]
 	gen      generation.Service
 	seg      segment.Engine
+	content  content.Engine
 	progress ProgressSource
 	clock    platform.Clock
 	log      *slog.Logger
@@ -62,10 +68,6 @@ type service struct {
 }
 
 var _ Service = (*service)(nil)
-
-// errNotImplemented is returned by the methods Wave 4 builds (edits,
-// preview, consent). httpapi does not route them yet.
-var errNotImplemented = errors.New("not implemented yet")
 
 // New returns the Postgres-backed Service.
 func New(d Deps) (Service, error) {
@@ -78,6 +80,8 @@ func New(d Deps) (Service, error) {
 		return nil, errors.New("campaign: Generation is required")
 	case d.Segments == nil:
 		return nil, errors.New("campaign: Segments is required")
+	case d.Content == nil:
+		return nil, errors.New("campaign: Content is required")
 	case d.Progress == nil:
 		return nil, errors.New("campaign: Progress is required")
 	case d.Clock == nil:
@@ -90,7 +94,7 @@ func New(d Deps) (Service, error) {
 		log = slog.New(slog.DiscardHandler)
 	}
 	return &service{
-		pool: d.Pool, river: d.River, gen: d.Generation, seg: d.Segments,
+		pool: d.Pool, river: d.River, gen: d.Generation, seg: d.Segments, content: d.Content,
 		progress: d.Progress, clock: d.Clock, log: log, deadline: d.SendDeadline,
 	}, nil
 }
@@ -100,20 +104,36 @@ func notFound() error { return fmt.Errorf("campaign %w", ErrNotFound) }
 
 // --- create, read, list -----------------------------------------------------
 
-// SanitizeBrief removes control characters other than newline and tab and
-// trims surrounding whitespace (architecture §5).
+// SanitizeBrief removes control characters other than newline and tab,
+// plus the invisible characters that can hide instructions from the
+// marketer while the model still reads them (Unicode tag characters,
+// bidirectional overrides, zero-width space, word joiner, byte-order mark),
+// and trims surrounding whitespace (architecture §5, §7.5). Zero-width
+// joiners stay: emoji and several scripts need them.
 func SanitizeBrief(s string) string {
 	s = strings.ToValidUTF8(s, "\uFFFD")
 	s = strings.Map(func(r rune) rune {
 		if r == '\n' || r == '\t' {
 			return r
 		}
-		if unicode.IsControl(r) {
+		if unicode.IsControl(r) || isInvisibleFormat(r) {
 			return -1
 		}
 		return r
 	}, s)
 	return strings.TrimSpace(s)
+}
+
+func isInvisibleFormat(r rune) bool {
+	switch {
+	case r == 0x200B || r == 0x2060 || r == 0xFEFF: // zero-width space, word joiner, BOM
+		return true
+	case r >= 0x202A && r <= 0x202E, r >= 0x2066 && r <= 0x2069: // bidi embeddings, overrides, isolates
+		return true
+	case r >= 0xE0000 && r <= 0xE007F: // tag characters ("ASCII smuggling")
+		return true
+	}
+	return false
 }
 
 func validateBrief(brief string) validation.Errors {
@@ -228,6 +248,23 @@ func (s *service) List(ctx context.Context) ([]Summary, error) {
 
 func editable(st Status) bool { return st == StatusDraft || st == StatusReady }
 
+// checkStoredSegment returns ErrNoValidSegment when the campaign has no
+// segment, or when the stored rule no longer passes the validator
+// (reference data or the validator itself may have changed since it was
+// saved). Copy is written, edited and previewed only for an audience that
+// can actually be selected.
+func (s *service) checkStoredSegment(ctx context.Context, c Campaign) error {
+	if c.Segment == nil {
+		return ErrNoValidSegment
+	}
+	if errs := s.seg.Validate(c.Segment.Rule); len(errs) > 0 {
+		s.log.WarnContext(ctx, "stored segment rule no longer validates",
+			slog.String("campaign_id", c.ID.String()), slog.String("errors", errs.Error()))
+		return ErrNoValidSegment
+	}
+	return nil
+}
+
 func (s *service) GenerateSegment(ctx context.Context, id uuid.UUID) (Campaign, error) {
 	c, err := s.load(ctx, s.pool, id)
 	if err != nil {
@@ -284,14 +321,8 @@ func (s *service) GenerateContent(ctx context.Context, id uuid.UUID, emit func(g
 	if c.Segment == nil {
 		return Campaign{}, ErrNoValidSegment
 	}
-	// The copy is written for the audience the stored rule selects, so the
-	// rule must still pass the validator (reference data or the validator
-	// itself may have changed since it was saved). Otherwise there is no
-	// valid segment to write for.
-	if errs := s.seg.Validate(c.Segment.Rule); len(errs) > 0 {
-		s.log.WarnContext(ctx, "stored segment rule no longer validates",
-			slog.String("campaign_id", id.String()), slog.String("errors", errs.Error()))
-		return Campaign{}, ErrNoValidSegment
+	if err := s.checkStoredSegment(ctx, c); err != nil {
+		return Campaign{}, err
 	}
 	lengths, err := s.seg.PlaceholderMaxLengths(ctx, s.pool, c.Segment.Rule, s.clock.Now())
 	if err != nil {
@@ -366,14 +397,17 @@ func (s *service) Approve(ctx context.Context, id uuid.UUID, version int) (Appro
 			return err
 		}
 
-		var raw []byte
-		if err := tx.QueryRow(ctx, `SELECT rule FROM campaigns WHERE id = $1`, id).Scan(&raw); err != nil {
-			return fmt.Errorf("load rule: %w", err)
+		// The row is locked by our update, so what we read now is what we
+		// approve. Everything below uses tx, never the pool: a waiting
+		// approval must not starve the pool the winner needs.
+		c, err := s.load(ctx, tx, id)
+		if err != nil {
+			return err
 		}
-		var rule segment.Rule
-		if err := json.Unmarshal(raw, &rule); err != nil {
-			return fmt.Errorf("decode stored rule: %w", err)
+		if err := s.checkApprovable(ctx, tx, c, now); err != nil {
+			return err // rolls back the status change
 		}
+		rule := c.Segment.Rule
 
 		deadline := now.Add(s.deadline)
 		var params []river.InsertManyParams
@@ -398,6 +432,27 @@ func (s *service) Approve(ctx context.Context, id uuid.UUID, version int) (Appro
 		return ApproveResult{}, err
 	}
 	return res, nil
+}
+
+// checkApprovable re-validates the segment and the copy at approval, against
+// the worst-case lengths of the audience as it is now: consent or an edit
+// may have changed them since the marketer last saw the counters. An
+// invalid pair is "not ready", with the validator's errors in the message.
+func (s *service) checkApprovable(ctx context.Context, q store.Querier, c Campaign, now time.Time) error {
+	if c.Segment == nil || c.Content == nil {
+		return ErrNotReady
+	}
+	if errs := s.seg.Validate(c.Segment.Rule); len(errs) > 0 {
+		return fmt.Errorf("%w: the segment rule is invalid: %s", ErrNotReady, errs.Error())
+	}
+	lengths, err := s.seg.PlaceholderMaxLengths(ctx, q, c.Segment.Rule, now)
+	if err != nil {
+		return fmt.Errorf("placeholder lengths: %w", err)
+	}
+	if errs := s.content.Validate(*c.Content, content.PlaceholderLengths(lengths)); len(errs) > 0 {
+		return fmt.Errorf("%w: the copy is invalid: %s", ErrNotReady, errs.Error())
+	}
+	return nil
 }
 
 // rejectApproval returns nil when the campaign was already approved at
@@ -494,22 +549,200 @@ func (s *service) Progress(ctx context.Context, id uuid.UUID) (ProgressSnapshot,
 
 func (s *service) SegmentSchema() segment.BuilderSchema { return segment.Schema() }
 
-// --- Wave 4 ------------------------------------------------------------------
+// --- edits, preview, consent ---------------------------------------------------
 
-func (s *service) UpdateSegment(context.Context, uuid.UUID, json.RawMessage) (Campaign, error) {
-	return Campaign{}, errNotImplemented
+// UpdateSegment stores a whole rule from the group builder. The rule goes
+// through the same strict decoder and validator as the model's output, then
+// the same save as a generated one: recount, rule_text, version + 1. Copy
+// written for the old rule_text shows as stale.
+func (s *service) UpdateSegment(ctx context.Context, id uuid.UUID, raw json.RawMessage) (Campaign, error) {
+	c, err := s.load(ctx, s.pool, id)
+	if err != nil {
+		return Campaign{}, err
+	}
+	if !editable(c.Status) {
+		return Campaign{}, ErrNotEditable
+	}
+	rule, errs := s.seg.Decode(raw)
+	if len(errs) > 0 {
+		return Campaign{}, errs
+	}
+	return s.saveSegment(ctx, id, rule)
 }
 
-func (s *service) UpdateContent(context.Context, uuid.UUID, json.RawMessage) (Campaign, error) {
-	return Campaign{}, errNotImplemented
+// UpdateContent stores edited copy. It goes through the same validator as
+// the model's output, with the worst-case lengths of the current audience.
+// The copy now belongs to the current rule_text: a marketer who edits it
+// after a segment change has seen the new audience, so the stale warning
+// clears (architecture §5: "the marketer may have edited the copy to match").
+func (s *service) UpdateContent(ctx context.Context, id uuid.UUID, raw json.RawMessage) (Campaign, error) {
+	c, err := s.load(ctx, s.pool, id)
+	if err != nil {
+		return Campaign{}, err
+	}
+	if !editable(c.Status) {
+		return Campaign{}, ErrNotEditable
+	}
+	if err := s.checkStoredSegment(ctx, c); err != nil {
+		return Campaign{}, err
+	}
+	lengths, err := s.seg.PlaceholderMaxLengths(ctx, s.pool, c.Segment.Rule, s.clock.Now())
+	if err != nil {
+		return Campaign{}, fmt.Errorf("placeholder lengths: %w", err)
+	}
+	cc, errs := s.content.Decode(raw, content.PlaceholderLengths(lengths))
+	if len(errs) > 0 {
+		return Campaign{}, errs
+	}
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE campaigns
+		SET sms_template = $2, email_subject = $3, email_body = $4, content_rule_text = $5,
+		    version = version + 1, status = 'ready', updated_at = $6
+		WHERE id = $1 AND status IN ('draft', 'ready') AND rule IS NOT NULL`,
+		id, cc.SMS, cc.EmailSubject, cc.EmailBody, c.Segment.RuleText, s.clock.Now())
+	if err != nil {
+		return Campaign{}, fmt.Errorf("save content: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return Campaign{}, s.whyNotEditable(ctx, id)
+	}
+	return s.Get(ctx, id)
 }
 
-func (s *service) Preview(context.Context, uuid.UUID, int) (Preview, error) {
-	return Preview{}, errNotImplemented
+// MaxPreviewSamples is the most recipients one preview renders.
+const MaxPreviewSamples = 10
+
+// Preview renders the copy for the first n reachable recipients of the
+// segment (user ID order, a user reachable on either channel), and measures
+// the worst case for the whole audience.
+func (s *service) Preview(ctx context.Context, id uuid.UUID, n int) (Preview, error) {
+	n = min(max(n, 1), MaxPreviewSamples)
+	c, err := s.load(ctx, s.pool, id)
+	if err != nil {
+		return Preview{}, err
+	}
+	if err := s.checkStoredSegment(ctx, c); err != nil {
+		return Preview{}, err
+	}
+	if c.Content == nil {
+		return Preview{}, fmt.Errorf("%w: the campaign has no copy to preview yet", ErrNotReady)
+	}
+	now := s.clock.Now()
+	rule := c.Segment.Rule
+
+	// The n lowest user IDs of each channel's audience. The n lowest of the
+	// union are among them, and a user in the union is on a channel exactly
+	// when that channel's list holds them (their rank there is no worse).
+	reach := make(map[channel.Channel]map[int64]bool, 2)
+	seen := map[int64]bool{}
+	var ids []int64
+	for _, ch := range channel.All() {
+		aq, err := s.seg.Audience(rule, ch, now)
+		if err != nil {
+			return Preview{}, fmt.Errorf("audience %s: %w", ch, err)
+		}
+		sql := fmt.Sprintf(`SELECT a.user_id FROM (%s) a ORDER BY a.user_id LIMIT $%d`, aq.SQL, len(aq.Args)+1)
+		rows, err := s.pool.Query(ctx, sql, append(aq.Args[:len(aq.Args):len(aq.Args)], n)...)
+		if err != nil {
+			return Preview{}, fmt.Errorf("sample %s audience: %w", ch, err)
+		}
+		users, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+		if err != nil {
+			return Preview{}, fmt.Errorf("sample %s audience: %w", ch, err)
+		}
+		reach[ch] = make(map[int64]bool, len(users))
+		for _, u := range users {
+			reach[ch][u] = true
+			if !seen[u] {
+				seen[u] = true
+				ids = append(ids, u)
+			}
+		}
+	}
+	slices.Sort(ids)
+	if len(ids) > n {
+		ids = ids[:n]
+	}
+
+	type person struct {
+		id                      int64
+		first, last, city, name string
+	}
+	people := make([]person, 0, len(ids))
+	if len(ids) > 0 {
+		rows, err := s.pool.Query(ctx,
+			`SELECT id, first_name, last_name, city FROM users WHERE id = ANY($1) ORDER BY id`, ids)
+		if err != nil {
+			return Preview{}, fmt.Errorf("load sample users: %w", err)
+		}
+		people, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (person, error) {
+			var p person
+			err := row.Scan(&p.id, &p.first, &p.last, &p.city)
+			p.name = strings.TrimSpace(p.first + " " + p.last)
+			return p, err
+		})
+		if err != nil {
+			return Preview{}, fmt.Errorf("load sample users: %w", err)
+		}
+	}
+
+	cc := *c.Content
+	samples := make([]Sample, 0, len(people))
+	for _, p := range people {
+		vars := content.Vars{"first_name": p.first, "last_name": p.last, "city": p.city}
+		smp := Sample{UserID: p.id, Name: p.name, City: p.city}
+		if reach[channel.SMS][p.id] {
+			text := s.content.Render(cc.SMS, vars)
+			info := content.RenderedSMSInfo(text)
+			smp.SMS = &RenderedSMS{Text: text, Length: utf8.RuneCountInString(text), Encoding: info.Encoding, Parts: info.Parts}
+		}
+		if reach[channel.Email][p.id] {
+			subject := s.content.Render(cc.EmailSubject, vars)
+			smp.Email = &RenderedEmail{
+				Subject:       subject,
+				SubjectLength: utf8.RuneCountInString(subject),
+				Body:          s.content.Render(cc.EmailBody, vars),
+				HTML:          s.content.RenderEmailHTML(cc.EmailSubject, cc.EmailBody, vars),
+			}
+		}
+		samples = append(samples, smp)
+	}
+
+	lengths, err := s.seg.PlaceholderMaxLengths(ctx, s.pool, rule, now)
+	if err != nil {
+		return Preview{}, fmt.Errorf("placeholder lengths: %w", err)
+	}
+	return Preview{Samples: samples, Measurement: s.content.Measure(cc, content.PlaceholderLengths(lengths))}, nil
 }
 
-func (s *service) SetConsent(context.Context, int64, ConsentPatch) (Consent, error) {
-	return Consent{}, errNotImplemented
+// SetConsent changes a user's consent. Absent fields keep their value, and
+// consent_updated_at moves only when a value actually changes. A message
+// already queued to a user who lost consent is dropped by the worker's
+// send-time re-check (architecture §6.5); this method does not touch
+// messages.
+func (s *service) SetConsent(ctx context.Context, userID int64, p ConsentPatch) (Consent, error) {
+	var c Consent
+	c.UserID = userID
+	err := s.pool.QueryRow(ctx, `
+		UPDATE users SET
+		    consent_updated_at = CASE
+		        WHEN ($2::boolean IS NOT NULL AND $2::boolean IS DISTINCT FROM gdpr_optin)
+		          OR ($3::boolean IS NOT NULL AND $3::boolean IS DISTINCT FROM sms_optin)
+		          OR ($4::boolean IS NOT NULL AND $4::boolean IS DISTINCT FROM email_optin)
+		        THEN $5::timestamptz ELSE consent_updated_at END,
+		    gdpr_optin  = coalesce($2::boolean, gdpr_optin),
+		    sms_optin   = coalesce($3::boolean, sms_optin),
+		    email_optin = coalesce($4::boolean, email_optin)
+		WHERE id = $1
+		RETURNING gdpr_optin, sms_optin, email_optin, coalesce(consent_updated_at, created_at)`,
+		userID, p.GDPR, p.SMS, p.Email, s.clock.Now()).Scan(&c.GDPR, &c.SMS, &c.Email, &c.UpdatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Consent{}, fmt.Errorf("user %w", ErrNotFound)
+	}
+	if err != nil {
+		return Consent{}, fmt.Errorf("set consent: %w", err)
+	}
+	return c, nil
 }
 
 // --- helpers ------------------------------------------------------------------

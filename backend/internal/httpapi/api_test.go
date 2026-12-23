@@ -40,6 +40,10 @@ type fakeService struct {
 	generateContent func(ctx context.Context, id uuid.UUID, emit func(generation.ContentEvent)) (campaign.Campaign, error)
 	approve         func(ctx context.Context, id uuid.UUID, version int) (campaign.ApproveResult, error)
 	progress        func(ctx context.Context, id uuid.UUID) (campaign.ProgressSnapshot, error)
+	updateSegment   func(ctx context.Context, id uuid.UUID, rule json.RawMessage) (campaign.Campaign, error)
+	updateContent   func(ctx context.Context, id uuid.UUID, c json.RawMessage) (campaign.Campaign, error)
+	preview         func(ctx context.Context, id uuid.UUID, n int) (campaign.Preview, error)
+	setConsent      func(ctx context.Context, userID int64, p campaign.ConsentPatch) (campaign.Consent, error)
 }
 
 var _ campaign.Service = (*fakeService)(nil)
@@ -74,8 +78,11 @@ func (f *fakeService) GenerateSegment(ctx context.Context, id uuid.UUID) (campai
 	return f.generateSegment(ctx, id)
 }
 
-func (f *fakeService) UpdateSegment(context.Context, uuid.UUID, json.RawMessage) (campaign.Campaign, error) {
-	return campaign.Campaign{}, errUnexpected
+func (f *fakeService) UpdateSegment(ctx context.Context, id uuid.UUID, rule json.RawMessage) (campaign.Campaign, error) {
+	if f.updateSegment == nil {
+		return campaign.Campaign{}, errUnexpected
+	}
+	return f.updateSegment(ctx, id, rule)
 }
 
 func (f *fakeService) GenerateContent(ctx context.Context, id uuid.UUID, emit func(generation.ContentEvent)) (campaign.Campaign, error) {
@@ -85,12 +92,18 @@ func (f *fakeService) GenerateContent(ctx context.Context, id uuid.UUID, emit fu
 	return f.generateContent(ctx, id, emit)
 }
 
-func (f *fakeService) UpdateContent(context.Context, uuid.UUID, json.RawMessage) (campaign.Campaign, error) {
-	return campaign.Campaign{}, errUnexpected
+func (f *fakeService) UpdateContent(ctx context.Context, id uuid.UUID, c json.RawMessage) (campaign.Campaign, error) {
+	if f.updateContent == nil {
+		return campaign.Campaign{}, errUnexpected
+	}
+	return f.updateContent(ctx, id, c)
 }
 
-func (f *fakeService) Preview(context.Context, uuid.UUID, int) (campaign.Preview, error) {
-	return campaign.Preview{}, errUnexpected
+func (f *fakeService) Preview(ctx context.Context, id uuid.UUID, n int) (campaign.Preview, error) {
+	if f.preview == nil {
+		return campaign.Preview{}, errUnexpected
+	}
+	return f.preview(ctx, id, n)
 }
 
 func (f *fakeService) Approve(ctx context.Context, id uuid.UUID, version int) (campaign.ApproveResult, error) {
@@ -109,8 +122,11 @@ func (f *fakeService) Progress(ctx context.Context, id uuid.UUID) (campaign.Prog
 
 func (f *fakeService) SegmentSchema() segment.BuilderSchema { return segment.Schema() }
 
-func (f *fakeService) SetConsent(context.Context, int64, campaign.ConsentPatch) (campaign.Consent, error) {
-	return campaign.Consent{}, errUnexpected
+func (f *fakeService) SetConsent(ctx context.Context, userID int64, p campaign.ConsentPatch) (campaign.Consent, error) {
+	if f.setConsent == nil {
+		return campaign.Consent{}, errUnexpected
+	}
+	return f.setConsent(ctx, userID, p)
 }
 
 // --- fixtures → domain values ---------------------------------------------------
@@ -192,6 +208,37 @@ func generationErrorFrom(b ErrorBody) *generation.Error {
 		Kind: generation.ErrInvalidOutput, Attempts: b.Attempts,
 		Errors: validation.Errors(b.Fields), LastOutput: b.LastOutput,
 	}
+}
+
+// fixturePreview inverts previewDTO.
+func fixturePreview(t *testing.T) campaign.Preview {
+	t.Helper()
+	r := decodeFixture[PreviewResponse](t, readFixture(t, "http/preview.json"))
+	p := campaign.Preview{Measurement: r.Measurement}
+	for _, s := range r.Samples {
+		smp := campaign.Sample{UserID: s.UserID, Name: s.Name, City: s.City}
+		if s.SMS != nil {
+			smp.SMS = &campaign.RenderedSMS{Text: s.SMS.Text, Length: s.SMS.Length, Encoding: content.Encoding(s.SMS.Encoding), Parts: s.SMS.Parts}
+		}
+		if s.Email != nil {
+			smp.Email = &campaign.RenderedEmail{Subject: s.Email.Subject, SubjectLength: s.Email.SubjectLength, Body: s.Email.Body, HTML: s.Email.HTML}
+		}
+		p.Samples = append(p.Samples, smp)
+	}
+	return p
+}
+
+// fixtureConsent inverts consentDTO.
+func fixtureConsent(t *testing.T) campaign.Consent {
+	t.Helper()
+	r := decodeFixture[ConsentResponse](t, readFixture(t, "http/consent.json"))
+	return campaign.Consent{UserID: r.UserID, GDPR: r.GDPROptin, SMS: r.SMSOptin, Email: r.EmailOptin, UpdatedAt: r.UpdatedAt}
+}
+
+// fixtureFieldErrors are the field errors of an error fixture.
+func fixtureFieldErrors(t *testing.T, name string) validation.Errors {
+	t.Helper()
+	return validation.Errors(decodeFixture[ErrorResponse](t, readFixture(t, "http/"+name)).Error.Fields)
 }
 
 func snapshotFrom(t *testing.T, p ProgressResponse) campaign.ProgressSnapshot {
@@ -348,6 +395,86 @@ func TestJSONResponsesMatchTheFixtures(t *testing.T) {
 			status: http.StatusOK, fixture: "http/approve.json", strict: strictRoundTrip[ApproveResponse],
 		},
 		{
+			name: "update segment", method: "PUT", path: path + "/segment", body: `{"segment_name":"x"}`,
+			svc: func(t *testing.T) *fakeService {
+				return &fakeService{updateSegment: func(_ context.Context, id uuid.UUID, raw json.RawMessage) (campaign.Campaign, error) {
+					if id.String() != fixtureID || string(raw) != `{"segment_name":"x"}` {
+						return campaign.Campaign{}, fmt.Errorf("update segment %s %s", id, raw)
+					}
+					return fixtureCampaign(t, "campaign-stale.json"), nil
+				}}
+			},
+			status: http.StatusOK, fixture: "http/campaign-stale.json", strict: strictRoundTrip[CampaignResponse],
+		},
+		{
+			name: "update segment invalid", method: "PUT", path: path + "/segment", body: `{}`,
+			svc: func(t *testing.T) *fakeService {
+				return &fakeService{updateSegment: func(context.Context, uuid.UUID, json.RawMessage) (campaign.Campaign, error) {
+					return campaign.Campaign{}, fixtureFieldErrors(t, "error-validation-segment.json")
+				}}
+			},
+			status: http.StatusUnprocessableEntity, fixture: "http/error-validation-segment.json", strict: strictRoundTrip[ErrorResponse],
+		},
+		{
+			name: "update content", method: "PUT", path: path + "/content", body: `{"sms":"a","email_subject":"b","email_body":"c"}`,
+			svc: func(t *testing.T) *fakeService {
+				return &fakeService{updateContent: func(_ context.Context, id uuid.UUID, raw json.RawMessage) (campaign.Campaign, error) {
+					if id.String() != fixtureID || string(raw) != `{"sms":"a","email_subject":"b","email_body":"c"}` {
+						return campaign.Campaign{}, fmt.Errorf("update content %s %s", id, raw)
+					}
+					return fixtureCampaign(t, "campaign-ready.json"), nil
+				}}
+			},
+			status: http.StatusOK, fixture: "http/campaign-ready.json", strict: strictRoundTrip[CampaignResponse],
+		},
+		{
+			name: "update content invalid", method: "PUT", path: path + "/content", body: `{}`,
+			svc: func(t *testing.T) *fakeService {
+				return &fakeService{updateContent: func(context.Context, uuid.UUID, json.RawMessage) (campaign.Campaign, error) {
+					return campaign.Campaign{}, fixtureFieldErrors(t, "error-validation-content.json")
+				}}
+			},
+			status: http.StatusUnprocessableEntity, fixture: "http/error-validation-content.json", strict: strictRoundTrip[ErrorResponse],
+		},
+		{
+			name: "preview", method: "GET", path: path + "/preview?n=3",
+			svc: func(t *testing.T) *fakeService {
+				return &fakeService{preview: func(_ context.Context, id uuid.UUID, n int) (campaign.Preview, error) {
+					if id.String() != fixtureID || n != 3 {
+						return campaign.Preview{}, fmt.Errorf("preview %s n=%d", id, n)
+					}
+					return fixturePreview(t), nil
+				}}
+			},
+			status: http.StatusOK, fixture: "http/preview.json", strict: strictRoundTrip[PreviewResponse],
+		},
+		{
+			// Without ?n= the preview renders 3 recipients.
+			name: "preview default n", method: "GET", path: path + "/preview",
+			svc: func(t *testing.T) *fakeService {
+				return &fakeService{preview: func(_ context.Context, _ uuid.UUID, n int) (campaign.Preview, error) {
+					if n != DefaultPreviewSamples {
+						return campaign.Preview{}, fmt.Errorf("n=%d", n)
+					}
+					return fixturePreview(t), nil
+				}}
+			},
+			status: http.StatusOK, fixture: "http/preview.json", strict: strictRoundTrip[PreviewResponse],
+		},
+		{
+			name: "consent", method: "PATCH", path: "/api/users/17/consent", body: `{"sms_optin":false}`,
+			svc: func(t *testing.T) *fakeService {
+				return &fakeService{setConsent: func(_ context.Context, userID int64, p campaign.ConsentPatch) (campaign.Consent, error) {
+					// Absent fields stay nil: they must keep their value.
+					if userID != 17 || p.GDPR != nil || p.Email != nil || p.SMS == nil || *p.SMS {
+						return campaign.Consent{}, fmt.Errorf("consent %d %+v", userID, p)
+					}
+					return fixtureConsent(t), nil
+				}}
+			},
+			status: http.StatusOK, fixture: "http/consent.json", strict: strictRoundTrip[ConsentResponse],
+		},
+		{
 			name: "segment schema", method: "GET", path: "/api/segment-schema",
 			svc:    func(*testing.T) *fakeService { return &fakeService{} },
 			status: http.StatusOK, fixture: "http/segment-schema.json", strict: strictRoundTrip[SegmentSchemaResponse],
@@ -429,6 +556,17 @@ func TestBadRequestsAreRejected(t *testing.T) {
 		{"wrong type", "POST", "/api/campaigns", `{"brief":3}`},
 		{"bad id", "GET", "/api/campaigns/not-a-uuid", ""},
 		{"missing version", "POST", "/api/campaigns/" + fixtureID + "/approve", `{}`},
+		{"preview n zero", "GET", "/api/campaigns/" + fixtureID + "/preview?n=0", ""},
+		{"preview n over the cap", "GET", "/api/campaigns/" + fixtureID + "/preview?n=11", ""},
+		{"preview n negative", "GET", "/api/campaigns/" + fixtureID + "/preview?n=-1", ""},
+		{"preview n not a number", "GET", "/api/campaigns/" + fixtureID + "/preview?n=abc", ""},
+		{"preview bad id", "GET", "/api/campaigns/nope/preview", ""},
+		{"segment edit bad id", "PUT", "/api/campaigns/nope/segment", `{}`},
+		{"content edit bad id", "PUT", "/api/campaigns/nope/content", `{}`},
+		{"consent bad user id", "PATCH", "/api/users/abc/consent", `{"sms_optin":true}`},
+		{"consent unknown field", "PATCH", "/api/users/17/consent", `{"sms_optin":true,"admin":true}`},
+		{"consent wrong type", "PATCH", "/api/users/17/consent", `{"sms_optin":"no"}`},
+		{"consent malformed", "PATCH", "/api/users/17/consent", `{`},
 	} {
 		rec := serve(h, tc.method, tc.path, tc.body)
 		var resp ErrorResponse
@@ -436,6 +574,121 @@ func TestBadRequestsAreRejected(t *testing.T) {
 		if rec.Code != http.StatusBadRequest || resp.Error.Code != CodeInvalidRequest {
 			t.Errorf("%s: %d %s, want 400 %s", tc.name, rec.Code, rec.Body.Bytes(), CodeInvalidRequest)
 		}
+	}
+}
+
+// An edit body reaches the service byte for byte, whatever it holds: the
+// segment and content decoders own strictness and answer with field errors
+// (422), so the handler must not reject an unknown field or malformed JSON
+// itself (400), and must not decode it first.
+func TestEditBodiesReachTheServiceUndecoded(t *testing.T) {
+	bodies := []string{`{"unknown":1}`, `{`, ``, `[1,2]`}
+	for _, route := range []string{"segment", "content"} {
+		for _, body := range bodies {
+			var got []byte
+			record := func(_ context.Context, _ uuid.UUID, raw json.RawMessage) (campaign.Campaign, error) {
+				got = append([]byte(nil), raw...)
+				return campaign.Campaign{}, validation.Errors{{Path: "x", Code: validation.CodeInvalidJSON, Message: "no"}}
+			}
+			svc := &fakeService{updateSegment: record, updateContent: record}
+			rec := serve(New(svc, nil, Options{}), "PUT", "/api/campaigns/"+fixtureID+"/"+route, body)
+			if rec.Code != http.StatusUnprocessableEntity {
+				t.Errorf("%s %q: status %d, want 422 from the service's field errors", route, body, rec.Code)
+			}
+			if string(got) != body {
+				t.Errorf("%s: the service got %q, want the body %q untouched", route, got, body)
+			}
+		}
+	}
+
+	// The cap still applies: a body over the limit is a 400 and never reaches the service.
+	huge := strings.Repeat("x", MaxBodyBytes+1)
+	rec := serve(New(&fakeService{}, nil, Options{}), "PUT", "/api/campaigns/"+fixtureID+"/segment", huge)
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("oversized edit: status %d, want 400", rec.Code)
+	}
+}
+
+// Errors of the Wave 4 routes map to the documented statuses and codes, with
+// the service's reason in the message where it adds one.
+func TestEditPreviewAndConsentErrors(t *testing.T) {
+	cases := []struct {
+		name, method, path, body string
+		svc                      *fakeService
+		status                   int
+		code                     string
+		message                  string // "" = not checked
+	}{
+		{"segment edit after approval", "PUT", "/segment", `{}`,
+			&fakeService{updateSegment: func(context.Context, uuid.UUID, json.RawMessage) (campaign.Campaign, error) {
+				return campaign.Campaign{}, campaign.ErrNotEditable
+			}}, http.StatusConflict, CodeNotEditable, ""},
+		{"content edit without a segment", "PUT", "/content", `{}`,
+			&fakeService{updateContent: func(context.Context, uuid.UUID, json.RawMessage) (campaign.Campaign, error) {
+				return campaign.Campaign{}, campaign.ErrNoValidSegment
+			}}, http.StatusConflict, CodeNoValidSegment, ""},
+		{"edit of an unknown campaign", "PUT", "/content", `{}`,
+			&fakeService{updateContent: func(context.Context, uuid.UUID, json.RawMessage) (campaign.Campaign, error) {
+				return campaign.Campaign{}, fmt.Errorf("campaign %w", campaign.ErrNotFound)
+			}}, http.StatusNotFound, CodeNotFound, "campaign not found"},
+		{"preview without a segment", "GET", "/preview", "",
+			&fakeService{preview: func(context.Context, uuid.UUID, int) (campaign.Preview, error) {
+				return campaign.Preview{}, campaign.ErrNoValidSegment
+			}}, http.StatusConflict, CodeNoValidSegment, ""},
+		{"preview without copy", "GET", "/preview", "",
+			&fakeService{preview: func(context.Context, uuid.UUID, int) (campaign.Preview, error) {
+				return campaign.Preview{}, fmt.Errorf("%w: the campaign has no copy to preview yet", campaign.ErrNotReady)
+			}}, http.StatusConflict, CodeNotReady, "the campaign needs a valid segment and valid copy before approval: the campaign has no copy to preview yet"},
+		{"approve with copy that no longer fits", "APPROVE", "/approve", `{"version":4}`,
+			&fakeService{approve: func(context.Context, uuid.UUID, int) (campaign.ApproveResult, error) {
+				return campaign.ApproveResult{}, fmt.Errorf("%w: the copy is invalid: sms: too long", campaign.ErrNotReady)
+			}}, http.StatusConflict, CodeNotReady, "the campaign needs a valid segment and valid copy before approval: the copy is invalid: sms: too long"},
+	}
+	for _, tc := range cases {
+		method := tc.method
+		if method == "APPROVE" {
+			method = "POST"
+		}
+		rec := serve(New(tc.svc, nil, Options{}), method, "/api/campaigns/"+fixtureID+tc.path, tc.body)
+		var resp ErrorResponse
+		_ = json.Unmarshal(rec.Body.Bytes(), &resp)
+		if rec.Code != tc.status || resp.Error.Code != tc.code || (tc.message != "" && resp.Error.Message != tc.message) {
+			t.Errorf("%s: %d %s, want %d %s %q", tc.name, rec.Code, rec.Body.Bytes(), tc.status, tc.code, tc.message)
+		}
+	}
+
+	rec := serve(New(&fakeService{setConsent: func(context.Context, int64, campaign.ConsentPatch) (campaign.Consent, error) {
+		return campaign.Consent{}, fmt.Errorf("user %w", campaign.ErrNotFound)
+	}}, nil, Options{}), "PATCH", "/api/users/99/consent", `{"gdpr_optin":true}`)
+	var resp ErrorResponse
+	_ = json.Unmarshal(rec.Body.Bytes(), &resp)
+	if rec.Code != http.StatusNotFound || resp.Error.Code != CodeNotFound || resp.Error.Message != "user not found" {
+		t.Errorf("consent of an unknown user: %d %s, want 404 not_found \"user not found\"", rec.Code, rec.Body.Bytes())
+	}
+}
+
+// A preview with no recipients answers empty lists, never null.
+func TestPreviewOfAnEmptyAudienceHasEmptySamples(t *testing.T) {
+	svc := &fakeService{preview: func(context.Context, uuid.UUID, int) (campaign.Preview, error) {
+		return campaign.Preview{}, nil
+	}}
+	rec := serve(New(svc, nil, Options{}), "GET", "/api/campaigns/"+fixtureID+"/preview", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body.Bytes())
+	}
+	var raw struct {
+		Samples     json.RawMessage `json:"samples"`
+		Measurement struct {
+			SMSInfo struct {
+				NonGSM json.RawMessage `json:"non_gsm"`
+			} `json:"sms_info"`
+		} `json:"measurement"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
+		t.Fatal(err)
+	}
+	if string(raw.Samples) != "[]" || string(raw.Measurement.SMSInfo.NonGSM) != "[]" {
+		t.Errorf("samples %s, non_gsm %s; want [] and []", raw.Samples, raw.Measurement.SMSInfo.NonGSM)
 	}
 }
 
