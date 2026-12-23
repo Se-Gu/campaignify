@@ -20,6 +20,7 @@ import (
 	"github.com/Se-Gu/campaignify/backend/internal/content"
 	"github.com/Se-Gu/campaignify/backend/internal/delivery"
 	"github.com/Se-Gu/campaignify/backend/internal/platform"
+	"github.com/Se-Gu/campaignify/backend/internal/ratelimit"
 	"github.com/Se-Gu/campaignify/backend/internal/store"
 )
 
@@ -52,6 +53,15 @@ func run(cfg platform.Config, log *slog.Logger) error {
 	}
 	defer pool.Close()
 
+	// Valkey holds the shared rate limit and channel pause (D4). The client
+	// connects on first use; /readyz reports it through limiter.Ready.
+	rdb := platform.NewValkey(cfg.ValkeyAddr)
+	defer rdb.Close()
+	limiter, err := ratelimit.New(rdb, ratelimit.Options{Prefix: "", RatePerSecond: cfg.Delivery.RatePerSecond})
+	if err != nil {
+		return err
+	}
+
 	_, metrics := platform.NewRegistry()
 	rcfg, err := delivery.NewClientConfig(cfg.Delivery, delivery.Deps{
 		Pool:        pool,
@@ -61,6 +71,7 @@ func run(cfg platform.Config, log *slog.Logger) error {
 		Clock:       platform.RealClock(),
 		Log:         log,
 		Metrics:     metrics,
+		Limiter:     limiter,
 	})
 	if err != nil {
 		return err
@@ -74,7 +85,10 @@ func run(cfg platform.Config, log *slog.Logger) error {
 	}
 
 	mux := http.NewServeMux()
-	platform.MountHealth(mux, platform.Check{Name: "postgres", Fn: pool.Ping})
+	platform.MountHealth(mux,
+		platform.Check{Name: "postgres", Fn: pool.Ping},
+		platform.Check{Name: "valkey", Fn: limiter.Ready},
+	)
 	srv := &http.Server{Addr: cfg.HTTPAddr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 
 	log.Info("starting", slog.Any("config", cfg))

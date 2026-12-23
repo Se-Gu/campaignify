@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 
+	"github.com/Se-Gu/campaignify/backend/internal/channel"
 	"github.com/Se-Gu/campaignify/backend/internal/jobs"
 	"github.com/Se-Gu/campaignify/backend/internal/platform"
 	"github.com/Se-Gu/campaignify/backend/internal/store"
@@ -30,13 +31,26 @@ func FinalisePeriodicJob(interval time.Duration) *river.PeriodicJob {
 // FinaliseWorker runs FinaliseCampaigns.
 type FinaliseWorker struct {
 	river.WorkerDefaults[jobs.FinaliseCampaigns]
-	pool  *pgxpool.Pool
-	clock platform.Clock
-	log   *slog.Logger
+	pool    *pgxpool.Pool
+	clock   platform.Clock
+	log     *slog.Logger
+	metrics *platform.Metrics
 }
 
 // Work implements river.Worker.
 func (w *FinaliseWorker) Work(ctx context.Context, _ *river.Job[jobs.FinaliseCampaigns]) error {
+	// First fail what River gave up on, so the campaign below can complete.
+	// A failure here must not stop campaigns from completing.
+	failed, err := FailAbandonedMessages(ctx, w.pool, w.clock.Now())
+	if err != nil {
+		w.log.Warn("could not fail abandoned messages", slog.Any("err", err))
+	}
+	for ch, n := range failed {
+		if w.metrics != nil {
+			w.metrics.Messages.WithLabelValues(string(ch), "failed").Add(float64(n))
+		}
+		w.log.Warn("messages failed: their job was discarded or cancelled", slog.String("channel", string(ch)), slog.Int("count", n))
+	}
 	n, err := FinaliseCampaigns(ctx, w.pool, w.clock.Now())
 	if err != nil {
 		return err
@@ -68,4 +82,48 @@ func FinaliseCampaigns(ctx context.Context, q store.Querier, now time.Time) (int
 		return 0, fmt.Errorf("finalise campaigns: %w", err)
 	}
 	return tag.RowsAffected(), nil
+}
+
+// AbandonedNote is in last_error of a message whose job River gave up on.
+const AbandonedNote = "the send job was discarded or cancelled before the message was final (attempts or rescues used up); " + AmbiguousNote
+
+// FailAbandonedMessages marks failed every non-final message whose send job
+// River discarded or cancelled with no other job left for it, and returns how
+// many per channel.
+//
+// The worker marks a message failed itself on its last attempt, but it cannot
+// when it never runs again: a worker killed on the last attempt, or a job
+// that timed out repeatedly, is discarded by River's rescuer without calling
+// Work. Without this, such a message would stay sending for good and its
+// campaign would never complete. The provider may have accepted it, so the
+// note says so (D6). It is one conditional UPDATE and never touches a final
+// message.
+func FailAbandonedMessages(ctx context.Context, q store.Querier, now time.Time) (map[channel.Channel]int, error) {
+	rows, err := q.Query(ctx, `
+		UPDATE messages m
+		   SET status = 'failed', last_error = $2, updated_at = $1
+		  FROM river_job j
+		 WHERE j.kind = $3
+		   AND j.state IN ('discarded', 'cancelled')
+		   AND j.args->>'message_id' = m.id::text
+		   AND m.status IN ('queued', 'sending', 'retrying')
+		   AND NOT EXISTS (
+		         SELECT 1 FROM river_job live
+		          WHERE live.kind = $3
+		            AND live.args->>'message_id' = m.id::text
+		            AND live.state NOT IN ('discarded', 'cancelled', 'completed'))
+		RETURNING m.channel`, now, AbandonedNote, jobs.SendMessage{}.Kind())
+	if err != nil {
+		return nil, fmt.Errorf("fail abandoned messages: %w", err)
+	}
+	defer rows.Close()
+	out := map[channel.Channel]int{}
+	for rows.Next() {
+		var ch string
+		if err := rows.Scan(&ch); err != nil {
+			return nil, fmt.Errorf("fail abandoned messages: %w", err)
+		}
+		out[channel.Channel(ch)]++
+	}
+	return out, rows.Err()
 }
