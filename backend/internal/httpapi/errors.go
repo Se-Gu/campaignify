@@ -96,6 +96,9 @@ func generationError(g *generation.Error, ec errContext) (int, ErrorBody) {
 	case generation.ErrTimeout:
 		b.Code, b.Message = CodeModelTimeout, "the model did not answer in time; try again"
 		return http.StatusGatewayTimeout, b
+	case generation.ErrInternal:
+		b.Code, b.Message = CodeInternal, "something went wrong on our side; try again"
+		return http.StatusInternalServerError, b
 	default:
 		b.Code, b.Message = CodeModelUnavailable, "the model is unavailable right now; try again"
 		return http.StatusBadGateway, b

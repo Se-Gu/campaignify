@@ -56,7 +56,7 @@ Every error uses one shape:
 | 502 | `model_max_tokens` | the output was cut off (`stop_reason: max_tokens`) |
 | 502 | `model_unavailable` | the model API failed after the SDK's retries |
 | 504 | `model_timeout` | the generation took longer than `LLM_TIMEOUT` |
-| 500 | `internal` | anything else. Details go to the log, never the response |
+| 500 | `internal` | our own failure, including one during generation (such as recording the attempt), and anything else. Details go to the log, never the response |
 
 Every `fields[].code` is defined next to its validator:
 
@@ -291,7 +291,7 @@ not `EventSource`. The events:
 | `content.delta` | `{attempt, field, text}` | append `text` to `field` (`sms`, `email_subject`, `email_body`) |
 | `content.reset` | `{attempt, errors}` | discard everything streamed so far: the previous attempt failed validation for `errors`. Attempt `attempt`, a repair, starts now |
 | `content.done` | `{campaign}` | the validated copy is saved. `campaign` is the whole campaign, with `version` + 1 |
-| `content.error` | an error body | no valid copy. Same shape as an HTTP error body: `generation_failed` (with `fields`, `attempts` and `last_output` to edit), `model_refused`, `model_max_tokens`, `model_timeout`, `model_unavailable` |
+| `content.error` | an error body | no valid copy. Same shape as an HTTP error body: `generation_failed` (with `fields`, `attempts` and `last_output` to edit), `model_refused`, `model_max_tokens`, `model_timeout`, `model_unavailable`, `internal` |
 
 The stream has zero or more `content.delta` and `content.reset` events, then
 exactly one `content.done` or `content.error`, then the response ends. When

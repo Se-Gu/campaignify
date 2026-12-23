@@ -158,3 +158,18 @@ func TestGenerateSegmentReturnsValidationErrorsForInvalidOutput(t *testing.T) {
 		t.Fatalf("rows = %+v", got)
 	}
 }
+
+// Failing to record the attempt is our fault, not the model's: it must come
+// back as ErrInternal, never as an upstream (model unavailable) error.
+func TestGenerateSegmentReportsARecordingFailureAsInternal(t *testing.T) {
+	db := testenv.DB(t)
+	if _, err := db.Exec(context.Background(), `ALTER TABLE llm_generations RENAME TO llm_generations_gone`); err != nil {
+		t.Fatal(err)
+	}
+	g := newGenerator(db, llm.NewMock(platform.NewFakeClock(time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)), 0))
+	_, err := g.GenerateSegment(context.Background(), generation.SegmentRequest{Brief: brief})
+	var gerr *generation.Error
+	if !errors.As(err, &gerr) || gerr.Kind != generation.ErrInternal {
+		t.Fatalf("err = %v, want kind %q", err, generation.ErrInternal)
+	}
+}

@@ -91,7 +91,7 @@ func (g *Generator) GenerateSegment(ctx context.Context, req SegmentRequest) (Se
 	rule, errs := g.cfg.Segments.Decode([]byte(resp.Text))
 	rec.model, rec.raw, rec.usage, rec.errs = resp.Model, resp.Text, resp.Usage, errs
 	if err := g.save(ctx, rec); err != nil {
-		return SegmentResult{}, &Error{Kind: ErrUpstream, Attempts: attempt, Err: err}
+		return SegmentResult{}, &Error{Kind: ErrInternal, Attempts: attempt, Err: err}
 	}
 	if len(errs) > 0 {
 		return SegmentResult{}, &Error{Kind: ErrInvalidOutput, Attempts: attempt, Errors: errs, LastOutput: rawIfJSON(resp.Text)}
@@ -146,7 +146,7 @@ func (g *Generator) GenerateContent(ctx context.Context, req ContentRequest, emi
 	c, errs := g.cfg.Content.Decode([]byte(text), req.Lengths)
 	rec.model, rec.raw, rec.usage, rec.errs = resp.Model, text, resp.Usage, errs
 	if err := g.save(ctx, rec); err != nil {
-		return ContentResult{}, &Error{Kind: ErrUpstream, Attempts: attempt, Err: err}
+		return ContentResult{}, &Error{Kind: ErrInternal, Attempts: attempt, Err: err}
 	}
 	if len(errs) > 0 {
 		return ContentResult{}, &Error{Kind: ErrInvalidOutput, Attempts: attempt, Errors: errs, LastOutput: rawIfJSON(text)}

@@ -97,6 +97,9 @@ const (
 	ErrMaxTokens     ErrorKind = "max_tokens" // stop_reason max_tokens
 	ErrTimeout       ErrorKind = "timeout"    // LLM_TIMEOUT or the client went away
 	ErrUpstream      ErrorKind = "upstream"   // the API failed (after the SDK's own retries)
+	// ErrInternal: our own failure, such as recording the attempt in
+	// llm_generations. Not the model's fault, so not reported as one.
+	ErrInternal ErrorKind = "internal"
 )
 
 // Error is the only error type the Service returns.
