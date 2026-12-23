@@ -13,6 +13,7 @@ make test                             # Go vet + race, web unit, e2e; exit code 
 make test-go PKG=./internal/content/...
 make test-web                         # typecheck + vitest
 make e2e                              # Playwright smoke; first run pulls a ~2 GB image
+make check                            # offline compile + type-check, no tests (seconds)
 ```
 
 Each checkout gets its own test project, so two worktrees can run `make test`
@@ -37,7 +38,7 @@ at once. Never run npm on the host; it runs only in containers.
   trigger enforces it. Every state change is a conditional update.
 - The worker never talks to the LLM, and the LLM layer never touches SQL.
 - A change to a frozen contract needs the user's approval and a DECISIONS.md entry.
-- Parallel agents only write code: no tests, builds, Docker or downloads. The
-  main session runs everything at the gate (implementation plan §2).
+- Parallel agents only write code and run only `make check`: no tests, no
+  downloads. The main session runs tests at the gate (implementation plan §2).
 - Project rules: `.claude/rules/`. Isolation of session records is a red line
   (`.claude/rules/ai-collaboration.md`).

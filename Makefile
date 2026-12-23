@@ -3,6 +3,7 @@
 #   make test            Go (vet + race), then web unit, then e2e; exit code is the result
 #   make test-go PKG=./internal/segment/...
 #   make test-web | e2e | eval
+#   make check           offline compile + type-check, no tests (what agents run)
 
 SHELL := /bin/sh
 
@@ -23,13 +24,17 @@ define in_test_project
 endef
 
 RUN_GO  := PKG='$(PKG)' $(TEST_COMPOSE) run --rm gotest
+# Compile and type-check only, offline: no databases, no tests, no downloads
+# (GOPROXY=off, npm --offline). The one command parallel agents may run.
+RUN_CHECK := $(TEST_COMPOSE) run --rm --no-deps -T -e GOPROXY=off gotest sh -c 'go build ./... && go vet ./...' \
+	&& $(TEST_COMPOSE) run --rm --no-deps -T webtest sh -c 'npm ci --offline --no-progress >/dev/null && npm run typecheck'
 RUN_WEB := $(TEST_COMPOSE) run --rm webtest
 # Pull the Playwright image (about 2 GB) before anything starts, so a slow
 # first pull shows progress and a failed one exits non-zero at once. Only when
 # missing: later runs need no registry access.
 RUN_E2E := $(TEST_COMPOSE) pull --policy missing e2e && $(TEST_COMPOSE) build $(APP_SERVICES) && $(TEST_COMPOSE) run --rm e2e
 
-.PHONY: up down test test-go test-web e2e eval
+.PHONY: up down test test-go test-web e2e eval check
 
 up:
 	docker compose up --build
@@ -48,6 +53,9 @@ test-web:
 
 e2e:
 	$(call in_test_project,$(RUN_E2E))
+
+check:
+	$(call in_test_project,$(RUN_CHECK))
 
 # Runs the eval binary (a stub until Wave 7, which exits 2). It goes through
 # the dev stack's network and environment, so a set ANTHROPIC_API_KEY is used.

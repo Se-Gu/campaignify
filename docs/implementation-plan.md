@@ -33,8 +33,9 @@
     tool: `model: opus`, `effort: medium`);
   - each runs in its own git worktree (`isolation: worktree`);
   - all agents of a wave are spawned in one message;
-  - **agents only write code.** They run no tests, no builds in Docker and no
-    downloads (images, modules, packages). The main session does all of that:
+  - **agents only write code.** They run no tests and no downloads (images,
+    modules, packages). The one exception is `make check`, an offline compile
+    and type-check that takes seconds. The main session does everything else:
     downloads as background tasks, tests at the gate. Waiting on agents that
     test and download stalled Wave 0 for over 20 minutes.
 
@@ -95,8 +96,11 @@ Every agent follows all of these.
    - They never touch `main` and never rewrite history.
    - The gate merges with `git merge --no-ff`.
 6. **Agents write code and tests; the main session runs them.**
-   - Agents write the tests their card requires, but never run them, and never
-     run Docker, `make`, `go`, `npm` or anything that downloads.
+   - Agents write the tests their card requires, but never run them.
+   - The only command an agent runs is `make check`: `go build` and `go vet`
+     (which type-checks the tests too) with `GOPROXY=off`, and the web
+     type-check with `npm ci --offline`. No databases, no tests, no downloads.
+     Nothing else: no other `make` target, `docker`, `go` or `npm` command.
    - The main session pre-pulls images and dependencies as background tasks,
      and runs each branch's tests at the gate (`make test-go PKG=…`,
      `make test-web`, then the full `make test` on `main`).
@@ -128,10 +132,12 @@ The main session starts each agent with this brief, filled in from its card:
 > - you need to touch a path you don't own;
 > - the code and `docs/architecture.md` disagree.
 >
-> Only write code and tests. Do not run tests, builds, Docker, `make`, `go`,
-> `npm` or any download; the main session runs them at the gate. Read the
-> code you write carefully instead, because nothing executes it before the
-> gate. Make small commits whose messages say why.
+> Only write code and tests. The one command you may run is `make check`
+> (offline compile and type-check, a few seconds); run it before each commit
+> and fix what it reports. Do not run tests, any other `make` target, Docker,
+> `go`, `npm` or any download; the main session runs the tests at the gate.
+> Nothing executes your code before the gate, so read it carefully. Make small
+> commits whose messages say why.
 
 ### Agent report
 
@@ -139,6 +145,7 @@ Each agent's report contains:
 
 - the files it changed;
 - the tests it wrote, and what each one proves (not run: the gate runs them);
+- the last `make check` result;
 - a review focus: the 2–4 places most likely to be wrong;
 - contract problems it hit;
 - anything it did not finish.
@@ -939,5 +946,5 @@ Every-gate steps, plus:
 | Medium effort misses something subtle | Precise cards; required tests named in every card; the user reviews the tests at every gate; adversarial tests in Wave 7. |
 | One package is owned by different agents in different waves | Its tests stay in the package, so a later owner breaking an earlier behaviour turns `make test` red. |
 | River's behaviour when two concurrent runs of one job report different results is not documented | `W5-delivery` and `W5-reliability` test it first. |
-| Agents hand over code that was never run | The gate runs each branch's tests before merging and fixes failures there; cards name the required tests; the contract tests and fixtures catch drift between packages. |
+| Agents hand over code that was never run | `make check` catches compile and type errors in the agent's own loop; the gate runs each branch's tests before merging and fixes failures there; cards name the required tests; the contract tests and fixtures catch drift between packages. |
 | The subagents' transcripts are not found by the export | Checked at Gate 1. |
