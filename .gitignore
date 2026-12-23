@@ -3,3 +3,6 @@
 .claude/settings.local.json
 .vscode/
 __pycache__/
+
+# Agent worktrees (git worktrees created for parallel agents; never committed)
+.claude/worktrees/
