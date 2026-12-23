@@ -238,4 +238,12 @@ func TestGenerateContentPassesRealPlaceholderLengths(t *testing.T) {
 	if got := e.gen.requests[0].Lengths; !reflect.DeepEqual(got, want) {
 		t.Errorf("placeholder lengths = %v, want %v", got, want)
 	}
+	// The composer's counters get the same numbers on every read (D20).
+	got, err := svc.Get(ctx, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got.Segment.PlaceholderLengths, want) {
+		t.Errorf("Get placeholder lengths = %v, want %v", got.Segment.PlaceholderLengths, want)
+	}
 }

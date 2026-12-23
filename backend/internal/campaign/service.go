@@ -39,6 +39,10 @@ type Segment struct {
 	Rule     segment.Rule
 	RuleText string         // segment.Engine.Describe(Rule)
 	Counts   segment.Counts // recomputed on every read: consent can change
+	// PlaceholderLengths is the longest value of each placeholder among the
+	// reachable audience, in code points, recomputed with Counts. The
+	// composer's live counters need it for the worst case (D20).
+	PlaceholderLengths content.PlaceholderLengths
 }
 
 // Campaign is the full state the composer shows.

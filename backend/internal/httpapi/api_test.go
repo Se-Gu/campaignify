@@ -144,7 +144,7 @@ func campaignFrom(t *testing.T, r CampaignResponse) campaign.Campaign {
 		CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
 	}
 	if r.Segment != nil {
-		c.Segment = &campaign.Segment{Rule: r.Segment.Rule, RuleText: r.Segment.RuleText, Counts: r.Segment.Counts}
+		c.Segment = &campaign.Segment{Rule: r.Segment.Rule, RuleText: r.Segment.RuleText, Counts: r.Segment.Counts, PlaceholderLengths: r.Segment.PlaceholderLengths}
 	}
 	if r.Content != nil {
 		cc := *r.Content

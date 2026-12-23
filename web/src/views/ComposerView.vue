@@ -166,6 +166,7 @@ function reload() {
           :error="s.content.error"
           :copy-stale="campaign.copy_stale"
           :has-segment="campaign.segment !== null"
+          :placeholder-lengths="campaign.segment?.placeholder_lengths ?? null"
           :editable="editable"
           @generate="composer.runContent()"
           @cancel="composer.cancelContent()"

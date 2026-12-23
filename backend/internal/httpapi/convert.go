@@ -5,6 +5,7 @@ import (
 
 	"github.com/Se-Gu/campaignify/backend/internal/campaign"
 	"github.com/Se-Gu/campaignify/backend/internal/channel"
+	"github.com/Se-Gu/campaignify/backend/internal/content"
 	"github.com/Se-Gu/campaignify/backend/internal/generation"
 	"github.com/Se-Gu/campaignify/backend/internal/validation"
 )
@@ -32,7 +33,11 @@ func campaignDTO(c campaign.Campaign) CampaignResponse {
 		if rule.Unsupported == nil {
 			rule.Unsupported = []string{}
 		}
-		r.Segment = &SegmentResponse{Rule: rule, RuleText: c.Segment.RuleText, Counts: c.Segment.Counts}
+		lengths := c.Segment.PlaceholderLengths
+		if lengths == nil {
+			lengths = content.PlaceholderLengths{}
+		}
+		r.Segment = &SegmentResponse{Rule: rule, RuleText: c.Segment.RuleText, Counts: c.Segment.Counts, PlaceholderLengths: lengths}
 	}
 	if c.Content != nil {
 		cc := *c.Content

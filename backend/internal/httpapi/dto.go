@@ -92,6 +92,10 @@ type SegmentResponse struct {
 	Rule     segment.Rule   `json:"rule"`
 	RuleText string         `json:"rule_text"`
 	Counts   segment.Counts `json:"counts"`
+	// PlaceholderLengths is the longest value of each placeholder among the
+	// reachable audience, in code points: what the live counters fill in for
+	// the worst case. Recomputed on every read, like Counts.
+	PlaceholderLengths content.PlaceholderLengths `json:"placeholder_lengths"`
 }
 
 // CampaignListResponse is the body of GET /api/campaigns.

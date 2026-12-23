@@ -56,6 +56,11 @@
         "invalid_address": 21,
         "duplicate_address": 4
       }
+    },
+    "placeholder_lengths": {
+      "first_name": 11,
+      "last_name": 12,
+      "city": 8
     }
   },
   "content": null,

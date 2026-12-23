@@ -437,3 +437,28 @@ Three changes to the Wave 0 contracts, found while merging Wave 1.
   review are what catch them. The three Wave 3 agents first spawned on Opus
   were stopped before they had written anything and spawned again.
 - **Decided by:** the user.
+
+## D20. Segment responses carry the placeholder lengths
+
+- **Context:** the composer's live counters must show the worst-case length
+  (SMS 160, subject 80) with every placeholder filled by its longest real
+  value. Those maxima depend on the audience and were only computed inside
+  content generation; no response carried them, so the browser could count
+  only fallbacks and under-reported. Found by W3-web at Gate 3.
+- **Decision:** `SegmentResponse` gains `placeholder_lengths`
+  (`{first_name, last_name, city}` in code points over the reachable
+  audience), computed by `segment.Engine.PlaceholderMaxLengths` on every
+  read, next to the counts. No schema change.
+- **Alternatives:** put a `measurement` in the `content.done` event (counters
+  stay approximate while streaming and while editing); keep the counters
+  approximate and say so (weak on the "live limits" requirement); store the
+  lengths with the segment (goes stale when consent changes, needs a
+  migration).
+- **Why:** exact counters from the moment the segment appears, with one more
+  aggregate query per read on an indexed audience query that already runs
+  for the counts.
+- **Consequences:** every campaign read runs one extra query. At large
+  audiences both queries would move to a cache keyed by rule and consent
+  version. The backend still enforces the limit; the counters only mirror it.
+- **Decided by:** proposed by Claude at Gate 3; approved by the user.
+

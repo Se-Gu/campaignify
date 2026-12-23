@@ -100,7 +100,7 @@ Campaign fields:
 | Field | Meaning |
 |---|---|
 | `status` | `draft` → `ready` (valid segment and valid copy) → `sending` (approved) → `completed` (every message final) |
-| `segment` | `null` until a valid segment exists. Otherwise `{rule, rule_text, counts}`. `rule_text` is written by our code from the rule, never by the model |
+| `segment` | `null` until a valid segment exists. Otherwise `{rule, rule_text, counts, placeholder_lengths}`. `rule_text` is written by our code from the rule, never by the model. `placeholder_lengths` maps each placeholder to its longest value among the reachable audience, in code points, so the composer's counters can show the worst case; like `counts`, it is recomputed on every read |
 | `segment.counts` | `matched`, then per channel `reachable` (= the messages approval would create), `no_consent`, `invalid_address`, `duplicate_address`. Per channel these four add up to `matched` |
 | `content` | `null` until valid copy exists. Otherwise `{sms, email_subject, email_body}`, templates with placeholders |
 | `copy_stale` | `true` when the segment changed after the copy was written. The UI warns and offers to regenerate; approval is still allowed |

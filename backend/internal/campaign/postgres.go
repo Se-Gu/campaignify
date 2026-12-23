@@ -190,6 +190,11 @@ func (s *service) Get(ctx context.Context, id uuid.UUID) (Campaign, error) {
 			return Campaign{}, fmt.Errorf("count audience: %w", err)
 		}
 		c.Segment.Counts = counts
+		lengths, err := s.seg.PlaceholderMaxLengths(ctx, s.pool, c.Segment.Rule, s.clock.Now())
+		if err != nil {
+			return Campaign{}, fmt.Errorf("placeholder lengths: %w", err)
+		}
+		c.Segment.PlaceholderLengths = lengths
 	}
 	return c, nil
 }

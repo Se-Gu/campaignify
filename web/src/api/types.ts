@@ -182,6 +182,8 @@ export interface SegmentResponse {
   rule: Rule
   rule_text: string
   counts: Counts
+  /** Longest value of each placeholder among the reachable audience, in code points. */
+  placeholder_lengths: Record<string, number>
 }
 
 export interface CampaignResponse {
