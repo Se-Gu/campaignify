@@ -1,0 +1,74 @@
+# Briefs that ask for something the rule cannot express (an attribute, an
+# event, a product filter, a channel that does not exist). The expected
+# behaviour is Insider's: build the rule from the part that can be expressed
+# and list the rest in `unsupported`, never substituting another condition.
+- id: uns-01-vip-tr
+  category: unsupported
+  language: tr
+  brief: |-
+    İstanbul'daki VIP müşterilere özel bir indirim duyurusu yap.
+  gold:
+    groups:
+      - operator: and
+        conditions:
+          - {type: attribute_text, attribute: city, operator: is, values: [İstanbul]}
+  expect:
+    unsupported: true
+
+- id: uns-02-newsletter-click-en
+  category: unsupported
+  language: en
+  brief: |-
+    Women in Ankara who clicked a link in our last email newsletter.
+  gold:
+    groups:
+      - operator: and
+        conditions:
+          - {type: attribute_text, attribute: gender, operator: is, values: [female]}
+          - {type: attribute_text, attribute: city, operator: is, values: [Ankara]}
+  expect:
+    unsupported: true
+
+- id: uns-03-product-category-en
+  category: unsupported
+  language: en
+  brief: |-
+    Shoppers in İstanbul who bought sneakers in the last 30 days.
+  gold:
+    groups:
+      - operator: and
+        conditions:
+          - {type: attribute_text, attribute: city, operator: is, values: [İstanbul]}
+          - {type: event, event: purchase, count_operator: gte, count: 1, in_the_last_days: 30}
+  expect:
+    unsupported: true
+
+# "Samsung" starts with the city name "Samsun": a keyword matcher selects the
+# city. The product filter itself is not expressible.
+- id: uns-04-product-brand-tr
+  category: unsupported
+  language: tr
+  brief: |-
+    Samsung telefon satın alan İzmir müşterilerine aksesuar kampanyası duyur.
+  gold:
+    groups:
+      - operator: and
+        conditions:
+          - {type: attribute_text, attribute: city, operator: is, values: [İzmir]}
+          - {type: event, event: purchase, count_operator: gte, count: 1, in_the_last_days: 30}
+  expect:
+    assumptions: true
+    unsupported: true
+
+- id: uns-05-channel-en
+  category: unsupported
+  language: en
+  brief: |-
+    Send our spring announcement by WhatsApp to everyone in Konya.
+  gold:
+    groups:
+      - operator: and
+        conditions:
+          - {type: attribute_text, attribute: city, operator: is, values: [Konya]}
+  expect:
+    unsupported: true

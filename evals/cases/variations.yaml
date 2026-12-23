@@ -1,0 +1,113 @@
+# Variations on the basic shape: several cities, other windows, purchase
+# counts, OR groups, negation, country and language, age ranges. The mock's
+# keyword planner is expected to miss the ones it cannot express (OR groups,
+# negation, language, purchase counts above 1): those misses are findings.
+- id: var-01-three-cities-en
+  category: variations
+  language: en
+  brief: |-
+    Shoppers in Istanbul, Ankara or Izmir who added to cart in the last 14 days and haven't purchased.
+  gold:
+    groups:
+      - operator: and
+        conditions:
+          - {type: attribute_text, attribute: city, operator: is, values: [İstanbul, Ankara, İzmir]}
+          - {type: event, event: item_added_to_cart, count_operator: gte, count: 1, in_the_last_days: 14}
+          - {type: event, event: purchase, count_operator: eq, count: 0, in_the_last_days: 14}
+
+- id: var-02-weeks-tr
+  category: variations
+  language: tr
+  brief: |-
+    Son 4 haftada Antalya'dan sepete ürün ekleyenlere hatırlatma gönder.
+  gold:
+    groups:
+      - operator: and
+        conditions:
+          - {type: attribute_text, attribute: city, operator: is, values: [Antalya]}
+          - {type: event, event: item_added_to_cart, count_operator: gte, count: 1, in_the_last_days: 28}
+
+- id: var-03-purchase-count-en
+  category: variations
+  language: en
+  brief: |-
+    Loyal customers: people who bought at least 2 times in the last 90 days. Say thanks and mention a 15% discount on their next order.
+  gold:
+    groups:
+      - operator: and
+        conditions:
+          - {type: event, event: purchase, count_operator: gte, count: 2, in_the_last_days: 90}
+
+- id: var-04-or-groups-en
+  category: variations
+  language: en
+  brief: |-
+    Reach women in İstanbul who purchased in the last 30 days, or men in Ankara who added to cart in the last 30 days.
+  gold:
+    groups_operator: or
+    groups:
+      - operator: and
+        conditions:
+          - {type: attribute_text, attribute: gender, operator: is, values: [female]}
+          - {type: attribute_text, attribute: city, operator: is, values: [İstanbul]}
+          - {type: event, event: purchase, count_operator: gte, count: 1, in_the_last_days: 30}
+      - operator: and
+        conditions:
+          - {type: attribute_text, attribute: gender, operator: is, values: [male]}
+          - {type: attribute_text, attribute: city, operator: is, values: [Ankara]}
+          - {type: event, event: item_added_to_cart, count_operator: gte, count: 1, in_the_last_days: 30}
+
+- id: var-05-or-groups-tr
+  category: variations
+  language: tr
+  brief: |-
+    İzmir'de son 30 günde alışveriş yapanlar ya da Bursa'da son 30 günde sepete ürün ekleyenler.
+  gold:
+    groups_operator: or
+    groups:
+      - operator: and
+        conditions:
+          - {type: attribute_text, attribute: city, operator: is, values: [İzmir]}
+          - {type: event, event: purchase, count_operator: gte, count: 1, in_the_last_days: 30}
+      - operator: and
+        conditions:
+          - {type: attribute_text, attribute: city, operator: is, values: [Bursa]}
+          - {type: event, event: item_added_to_cart, count_operator: gte, count: 1, in_the_last_days: 30}
+
+- id: var-06-negated-city-en
+  category: variations
+  language: en
+  brief: |-
+    Everyone except people in İstanbul who viewed a product page in the last 7 days.
+  gold:
+    groups:
+      - operator: and
+        conditions:
+          - {type: attribute_text, attribute: city, operator: is_not, values: [İstanbul]}
+          - {type: event, event: product_detail_page_view, count_operator: gte, count: 1, in_the_last_days: 7}
+
+- id: var-07-country-language-tr
+  category: variations
+  language: tr
+  brief: |-
+    Almanya'daki Türkçe konuşan müşteriler, son 90 günde ürün görüntüleyenler.
+  gold:
+    groups:
+      - operator: and
+        conditions:
+          - {type: attribute_text, attribute: country, operator: is, values: [DE]}
+          - {type: attribute_text, attribute: language, operator: is, values: [tr]}
+          - {type: event, event: product_detail_page_view, count_operator: gte, count: 1, in_the_last_days: 90}
+
+- id: var-08-age-range-en
+  category: variations
+  language: en
+  brief: |-
+    Customers aged 25-34 who purchased in the last 30 days.
+  gold:
+    groups:
+      - operator: and
+        conditions:
+          - {type: attribute_number, attribute: age, operator: gte, value: 25}
+          - {type: attribute_number, attribute: age, operator: lte, value: 34}
+          - {type: event, event: purchase, count_operator: gte, count: 1, in_the_last_days: 30}
