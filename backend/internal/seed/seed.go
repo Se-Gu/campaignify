@@ -158,7 +158,7 @@ var asciiFold = strings.NewReplacer(
 // Generate builds the dataset in memory. It is pure: the same cfg and now
 // give the same users and events, in the same order.
 func Generate(cfg platform.SeedConfig, now time.Time) ([]User, []Event) {
-	now = now.UTC().Truncate(time.Microsecond) // Postgres keeps microseconds
+	now = now.UTC().Truncate(time.Microsecond)               // Postgres keeps microseconds
 	r := rand.New(rand.NewPCG(uint64(cfg.Seed), 0x636d7067)) //nolint:gosec // synthetic data, not security
 	day := 24 * time.Hour
 

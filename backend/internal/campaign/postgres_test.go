@@ -64,9 +64,9 @@ var fakeCounts = segment.Counts{
 }
 
 func (e fakeEngine) Decode([]byte) (segment.Rule, validation.Errors) { return segment.Rule{}, nil }
-func (e fakeEngine) Validate(segment.Rule) validation.Errors { return nil }
-func (e fakeEngine) Describe(segment.Rule) string { return "City is one of " + e.city }
-func (e fakeEngine) OutputSchema() map[string]any { return nil }
+func (e fakeEngine) Validate(segment.Rule) validation.Errors         { return nil }
+func (e fakeEngine) Describe(segment.Rule) string                    { return "City is one of " + e.city }
+func (e fakeEngine) OutputSchema() map[string]any                    { return nil }
 
 func (e fakeEngine) Count(context.Context, store.Querier, segment.Rule, time.Time) (segment.Counts, error) {
 	return fakeCounts, nil
