@@ -48,10 +48,9 @@ type Config struct {
 
 // Generator implements Service.
 //
-// Segments run the full repair loop: up to MaxRepairs repairs, each feeding
-// back the exact validation errors. Copy is still one attempt (its repair,
-// with EventReset, comes in Wave 3): a failed validation returns
-// ErrInvalidOutput with the errors and the output.
+// Segments and copy both run the repair loop: up to MaxRepairs repairs, each
+// feeding back the exact validation errors. A failed copy attempt also tells
+// the caller to discard what it streamed (EventReset).
 type Generator struct{ cfg Config }
 
 var _ Service = (*Generator)(nil)
@@ -135,25 +134,69 @@ func (g *Generator) segmentAttempt(ctx context.Context, campaignID uuid.UUID, at
 	return rule, resp.Text, nil, nil
 }
 
+// GenerateContent streams copy for a validated segment. Each attempt's text
+// deltas go to emit as they are decoded; when the attempt ends, the whole
+// output goes through content.Engine.Decode, the same validator a human edit
+// passes. On failure emit gets an EventReset (the UI discards what it showed)
+// and a repair attempt starts with the exact errors fed back, at most
+// MaxRepairs times. A stop (refusal, max_tokens), a timeout or an API failure
+// ends the loop at once. After the last failed attempt there is no reset: the
+// caller reports the error and the human edits. Every attempt is recorded in
+// llm_generations before the next starts.
 func (g *Generator) GenerateContent(ctx context.Context, req ContentRequest, emit func(ContentEvent)) (ContentResult, error) {
-	const attempt = 1
+	messages := []llm.Message{{Role: llm.RoleUser, Text: contentUserMessage(req.RuleText, req.Brief)}}
+	schema := g.cfg.Content.OutputSchema()
+	var last *Error
+	for attempt := 1; attempt <= MaxRepairs+1; attempt++ {
+		c, text, errs, gerr := g.contentAttempt(ctx, req, attempt, messages, schema, emit)
+		if gerr != nil {
+			return ContentResult{}, gerr
+		}
+		if len(errs) == 0 {
+			return ContentResult{Content: c, Attempts: attempt}, nil
+		}
+		last = &Error{Kind: ErrInvalidOutput, Attempts: attempt, Errors: errs, LastOutput: rawIfJSON(text)}
+		if attempt == MaxRepairs+1 {
+			break
+		}
+		if err := ctx.Err(); err != nil {
+			return ContentResult{}, &Error{Kind: ErrTimeout, Attempts: attempt, Err: err}
+		}
+		emit(ContentEvent{Kind: EventReset, Attempt: attempt + 1, Errors: errs})
+		messages = append(messages,
+			llm.Message{Role: llm.RoleAssistant, Text: assistantEcho(text)},
+			llm.Message{Role: llm.RoleUser, Text: repairMessage(errs)},
+		)
+	}
+	return ContentResult{}, last
+}
+
+// contentAttempt makes one streaming call and records it. It returns the
+// decoded copy and nil errs when the output is valid, the validation errors
+// when it is not, or a *Error when the call failed (a stop, a timeout, the
+// API) or could not be recorded. The partial text of a stopped or failed
+// stream was already emitted as deltas, but it is never decoded.
+func (g *Generator) contentAttempt(ctx context.Context, req ContentRequest, attempt int, messages []llm.Message, schema map[string]any, emit func(ContentEvent)) (content.Content, string, validation.Errors, *Error) {
 	actx, cancel := g.attemptContext(ctx)
 	defer cancel()
 
 	start := g.cfg.Clock.Now()
-	rec := record{campaignID: req.CampaignID, kind: llm.TaskContent, attempt: attempt, promptVersion: prompts.ContentVersion}
+	rec := record{
+		campaignID: req.CampaignID, kind: llm.TaskContent, attempt: attempt,
+		promptVersion: prompts.ContentVersion,
+	}
 	stream, err := g.cfg.LLM.Stream(actx, llm.Request{
 		Task:      llm.TaskContent,
 		System:    prompts.Content,
-		Messages:  []llm.Message{{Role: llm.RoleUser, Text: contentUserMessage(req.RuleText, req.Brief)}},
-		Schema:    g.cfg.Content.OutputSchema(),
+		Messages:  messages,
+		Schema:    schema,
 		MaxTokens: contentMaxTokens,
 	})
 	if err != nil {
 		rec.latency = g.cfg.Clock.Now().Sub(start)
 		gerr := classify(err, attempt)
 		g.recordFailure(ctx, rec, err, gerr)
-		return ContentResult{}, gerr
+		return content.Content{}, "", nil, gerr
 	}
 	defer stream.Close()
 
@@ -168,10 +211,12 @@ func (g *Generator) GenerateContent(ctx context.Context, req ContentRequest, emi
 	}
 	rec.latency = g.cfg.Clock.Now().Sub(start)
 	if err := stream.Err(); err != nil {
+		// A stop or a transport failure: whatever streamed is recorded as
+		// the partial output and never decoded.
 		rec.raw = raw.String()
 		gerr := classify(err, attempt)
 		g.recordFailure(ctx, rec, err, gerr)
-		return ContentResult{}, gerr
+		return content.Content{}, "", nil, gerr
 	}
 
 	resp := stream.Response()
@@ -182,12 +227,12 @@ func (g *Generator) GenerateContent(ctx context.Context, req ContentRequest, emi
 	c, errs := g.cfg.Content.Decode([]byte(text), req.Lengths)
 	rec.model, rec.raw, rec.usage, rec.errs = resp.Model, text, resp.Usage, errs
 	if err := g.save(ctx, rec); err != nil {
-		return ContentResult{}, &Error{Kind: ErrInternal, Attempts: attempt, Err: err}
+		return content.Content{}, "", nil, &Error{Kind: ErrInternal, Attempts: attempt, Err: err}
 	}
 	if len(errs) > 0 {
-		return ContentResult{}, &Error{Kind: ErrInvalidOutput, Attempts: attempt, Errors: errs, LastOutput: rawIfJSON(text)}
+		return content.Content{}, text, errs, nil
 	}
-	return ContentResult{Content: c, Attempts: attempt}, nil
+	return c, text, nil, nil
 }
 
 func (g *Generator) attemptContext(ctx context.Context) (context.Context, context.CancelFunc) {

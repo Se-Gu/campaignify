@@ -76,3 +76,30 @@ func TestExtractorNeverEmitsBrokenCharacters(t *testing.T) {
 		}
 	}
 }
+
+// Every way of cutting the output into three pieces gives the same result,
+// so no pair of boundaries (inside an escape, a surrogate pair or a
+// multi-byte character) changes the text.
+func TestExtractorMatchesDecoderForEveryThreeWaySplit(t *testing.T) {
+	w := want(t)
+	for i := 0; i <= len(tricky); i++ {
+		for j := i; j <= len(tricky); j++ {
+			got := extractAll([]string{tricky[:i], tricky[i:j], tricky[j:]})
+			for f, text := range w {
+				if got[f] != text {
+					t.Fatalf("cuts at %d and %d, %s: got %q, want %q", i, j, f, got[f], text)
+				}
+			}
+		}
+	}
+}
+
+// Only the exact field names are extracted: a wrong-cased key streams
+// nothing (the final strict decode reports it), and text after the object
+// closes is ignored.
+func TestExtractorIgnoresUnknownAndWrongCaseKeys(t *testing.T) {
+	got := extractAll([]string{`{"SMS":"loud","Sms":"x","sms":"quiet"} {"sms":"after"}`})
+	if len(got) != 1 || got[content.FieldSMS] != "quiet" {
+		t.Fatalf("got %v, want only the exact key's text", got)
+	}
+}
