@@ -8,7 +8,7 @@
 //
 //   - the generated rule and the gold rule both run on the seeded database
 //     through package segment, and the audiences are compared as sets of
-//     user IDs (grade_rule.go);
+//     recipient addresses (grade_rule.go);
 //   - the copy goes through the content validator and a handful of
 //     documented heuristics (grade_content.go).
 //

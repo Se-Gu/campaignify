@@ -65,7 +65,11 @@ doc:
 	@test -n "$(Q)" || { echo "usage: make doc Q='<package> [symbol]'" >&2; exit 2; }
 	$(call in_test_project,$(RUN_DOC))
 
-# Runs the eval binary (a stub until Wave 7, which exits 2). It goes through
-# the dev stack's network and environment, so a set ANTHROPIC_API_KEY is used.
+# Runs the eval set (evals/cases) against the dev stack's seeded database and
+# writes evals/reports/<date>-<provider>-<model>.md. It uses the dev stack's
+# environment: the mock LLM without ANTHROPIC_API_KEY, Claude with it. Runs as
+# the host user so the report lands writable in the checkout.
 eval:
-	docker compose run --rm --build --no-deps api /app/eval
+	docker compose run --rm --build --user "$$(id -u):$$(id -g)" \
+		-v "$(CURDIR)/evals:/evals" -e EVAL_CASES=/evals/cases -e EVAL_REPORTS=/evals/reports \
+		api /app/eval

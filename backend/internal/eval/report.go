@@ -172,7 +172,7 @@ func (r Report) WriteMarkdown(w io.Writer) error {
 	}
 	p("")
 	p("- **Passed:** generation succeeded, the audience equals the gold one, and every applicable check passed.")
-	p("- **Rule exact / Jaccard:** per-channel consented audiences compared as sets of user IDs; Jaccard is over (channel, user) pairs.")
+	p("- **Rule exact / Jaccard:** per-channel consented audiences compared as sets of recipient addresses; Jaccard is over (channel, recipient) pairs.")
 	p("- **Notes expectations:** cases that expect assumptions or unsupported entries, and how many had them.")
 	p("- **Copy checks:** cases whose copy was produced and passed every copy check.")
 	p("- **Consent violations:** %d (must be 0: the compiler adds consent to every audience).", all.ConsentViolations)
