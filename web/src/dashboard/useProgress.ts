@@ -62,7 +62,7 @@ export function useProgress(id: Ref<string>) {
       // CLOSED means the browser gave up (e.g. a 404 or a non-SSE answer);
       // otherwise it is already reconnecting.
       if (es.readyState === EventSource.CLOSED) {
-        fail('Lost the connection to the live status.')
+        fail('Lost the connection to the live status. The campaign may not exist, or the server is unreachable.')
       } else {
         connection.value = 'reconnecting'
       }

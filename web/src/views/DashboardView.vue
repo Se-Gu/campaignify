@@ -3,7 +3,7 @@
 import { computed, toRef } from 'vue'
 import { RouterLink } from 'vue-router'
 import ChannelCard from '../dashboard/ChannelCard.vue'
-import { channelSummaries } from '../dashboard/progress.ts'
+import { channelSummaries, describeReason, statusLabel } from '../dashboard/progress.ts'
 import { useProgress } from '../dashboard/useProgress.ts'
 import { TESTIDS } from '../testids.ts'
 import ErrorNotice from '../ui/ErrorNotice.vue'
@@ -13,13 +13,14 @@ const { state, connection, error, retry } = useProgress(toRef(props, 'id'))
 
 const snapshot = computed(() => state.value.snapshot)
 const summaries = computed(() => channelSummaries(snapshot.value))
+const completed = computed(() => snapshot.value?.status === 'completed')
 
 const statusText = computed(() => {
   const snap = snapshot.value
   if (snap === null) return ''
-  if (snap.status === 'completed') return 'Completed: every message is final.'
+  if (snap.status === 'completed') return 'Completed: every message is final'
   if (snap.status === 'sending') return 'Sending'
-  return `Status: ${snap.status}`
+  return 'Not sent yet: approve the campaign to start sending'
 })
 
 const time = new Intl.DateTimeFormat('en', { timeStyle: 'medium' })
@@ -30,27 +31,38 @@ const fmtTime = (iso: string) => {
 </script>
 
 <template>
-  <section class="stack" :data-testid="TESTIDS.dashboard">
+  <section class="stack" :data-testid="TESTIDS.dashboard" :data-connection="connection">
     <div class="card-head">
       <h1>Delivery</h1>
       <RouterLink :to="{ name: 'campaign', params: { id } }">Back to the campaign</RouterLink>
     </div>
 
     <ErrorNotice
-      v-if="connection === 'failed' && error"
-      :error="{ code: 'internal', message: error }"
+      v-if="connection === 'failed'"
+      :error="{
+        code: 'internal',
+        message: error ?? 'Lost the connection to the live status.',
+      }"
       title="Live status unavailable"
       retry-label="Reconnect"
       @retry="retry"
-    />
+    >
+      <RouterLink to="/" class="btn">All campaigns</RouterLink>
+    </ErrorNotice>
 
-    <p v-else-if="snapshot === null" class="status" role="status">Connecting to live status…</p>
+    <p v-else-if="connection === 'reconnecting'" class="notice" role="status" data-role="reconnecting">
+      Connection lost. Reconnecting; the figures below may be a few seconds behind.
+    </p>
+
+    <p v-else-if="snapshot === null" class="muted" role="status" data-role="loading">
+      Connecting to live status…
+    </p>
 
     <template v-if="snapshot">
-      <p :data-testid="TESTIDS.dashboardStatus" aria-live="polite">
-        <strong>{{ statusText }}</strong>
-        <span v-if="connection === 'reconnecting'" class="muted"> · reconnecting…</span>
-        <span v-else-if="!state.ended" class="muted"> · updated {{ fmtTime(snapshot.at) }}</span>
+      <p class="status-line" :data-testid="TESTIDS.dashboardStatus" :data-status="snapshot.status">
+        <strong aria-live="polite">{{ statusText }}</strong>
+        <span v-if="completed" class="muted">Final figures as of {{ fmtTime(snapshot.at) }}</span>
+        <span v-else class="muted">Updated {{ fmtTime(snapshot.at) }}</span>
       </p>
 
       <div class="channels">
@@ -62,9 +74,9 @@ const fmtTime = (iso: string) => {
         <p v-if="snapshot.recent_errors.length === 0" class="muted">None so far.</p>
         <ul v-else class="errors">
           <li v-for="(e, i) in snapshot.recent_errors" :key="`${e.message_id}-${e.status}-${i}`">
-            <span class="tag" :class="e.status">{{ e.status }}</span>
+            <span class="tag" :class="e.status">{{ statusLabel(e.status) }}</span>
             <span class="muted">{{ e.channel === 'sms' ? 'SMS' : 'Email' }}</span>
-            <span>{{ e.error }}</span>
+            <span>{{ describeReason(e.error) }}</span>
             <span v-if="e.http_status !== null" class="muted tabular">HTTP {{ e.http_status }}</span>
             <time class="muted tabular" :datetime="e.at">{{ fmtTime(e.at) }}</time>
           </li>
@@ -82,6 +94,18 @@ const fmtTime = (iso: string) => {
 }
 p {
   margin: 0;
+}
+.status-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  align-items: baseline;
+}
+.notice {
+  background: var(--warn-soft);
+  color: var(--warn);
+  border-radius: 8px;
+  padding: var(--space-3) var(--space-4);
 }
 .errors {
   list-style: none;
