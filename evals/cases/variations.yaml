@@ -77,8 +77,12 @@
 - id: var-06-negated-city-en
   category: variations
   language: en
+  # Rewritten after the first real-model run (2026-12-23): the earlier brief,
+  # "Everyone except people in İstanbul who viewed a product page in the last
+  # 7 days", also reads as "exclude İstanbul viewers"; the model took that
+  # reading and named the other. This wording has one reading.
   brief: |-
-    Everyone except people in İstanbul who viewed a product page in the last 7 days.
+    People who viewed a product page in the last 7 days, but not those who live in İstanbul.
   gold:
     groups:
       - operator: and

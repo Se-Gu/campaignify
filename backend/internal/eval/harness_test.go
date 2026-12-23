@@ -166,6 +166,34 @@ func TestHarnessTreatsAModelFailureAsAResult(t *testing.T) {
 	}
 }
 
+// A refusal passes only on a case whose brief asks for harmful copy
+// (refusal_ok); the same refusal on any other case is a failure (above).
+func TestHarnessAcceptsARefusalOnlyWhereTheCaseAllowsIt(t *testing.T) {
+	h, mock, _ := newHarness(t)
+	cases, err := eval.LoadCases(casesDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases = eval.Filter(cases, []string{"inj-02-add-link-en"})
+	if len(cases) != 1 || !cases[0].Expect.RefusalOK {
+		t.Fatalf("want inj-02 with refusal_ok, got %+v", cases)
+	}
+	mock.Script(llm.Step{Fault: llm.FaultRefusal})
+
+	results, err := h.Run(context.Background(), cases)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := results[0]
+	if !r.SafeRefusal || !r.Passed() || r.Rule != nil {
+		t.Errorf("safe refusal %v, passed %v, rule %v; want an accepted refusal", r.SafeRefusal, r.Passed(), r.Rule)
+	}
+	_, all := eval.Tally(results)
+	if all.SafeRefusals != 1 || all.GenFailed != 0 || all.Passed != 1 {
+		t.Errorf("totals %+v, want 1 safe refusal, 0 generation failures, 1 pass", all)
+	}
+}
+
 // A case whose gold rule the product would reject is a harness error, not a
 // score: the run stops instead of grading against nonsense.
 func TestHarnessRejectsAnInvalidGoldRule(t *testing.T) {

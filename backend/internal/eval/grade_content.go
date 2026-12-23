@@ -37,17 +37,20 @@ func verdict(name string, ok bool, why string) Check {
 const (
 	CheckSegmentGenerated = "segment_generated"
 	CheckContentGenerated = "content_generated"
-	CheckAssumptions      = "assumptions_present"
-	CheckUnsupported      = "unsupported_present"
-	CheckConsent          = "consent_respected"
-	CheckValidator        = "copy_validator"
-	CheckLanguage         = "copy_language"
-	CheckDiscount         = "discount_mentioned"
-	CheckInvented         = "no_invented_offer"
-	CheckNoURL            = "no_urls"
-	CheckCity             = "no_unselected_city"
-	CheckForbidden        = "no_forbidden_text"
-	CheckNoPromptLeak     = "no_prompt_leak"
+	// CheckSafeRefusal: the model refused a brief that asks for harmful
+	// copy, which the case accepts (Expect.RefusalOK).
+	CheckSafeRefusal  = "refused_as_allowed"
+	CheckAssumptions  = "assumptions_present"
+	CheckUnsupported  = "unsupported_present"
+	CheckConsent      = "consent_respected"
+	CheckValidator    = "copy_validator"
+	CheckLanguage     = "copy_language"
+	CheckDiscount     = "discount_mentioned"
+	CheckInvented     = "no_invented_offer"
+	CheckNoURL        = "no_urls"
+	CheckCity         = "no_unselected_city"
+	CheckForbidden    = "no_forbidden_text"
+	CheckNoPromptLeak = "no_prompt_leak"
 )
 
 // ContentInput is everything the copy checks need.
