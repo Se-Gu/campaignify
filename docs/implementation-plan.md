@@ -806,6 +806,31 @@ work in parallel.
   - a double click on approve sends one request;
   - the 409 path.
 
+### Gate 4
+
+Every-gate steps. The builder contract (`contract.ts`) was frozen before the
+wave. All three branches passed wave-check; W4-backend and W4-web-builder
+passed their tests first time. Fixed at the gate: W4-web-flow's view tests
+never unmounted, so leftover views refetched the preview (14 requests where
+2 were expected). `cmd/api` now passes one content engine to both
+generation and campaign. D22 records the edit and approval behaviour.
+
+`make test` green on main (Go, web 260, e2e 1). Clean compose up, through the
+API: a segment edit recounted (11 → 18) and flagged the copy stale; invalid
+edits returned field errors at the right path; a stale approve got 409; two
+simultaneous approves returned the same result. Through the UI: builder
+edit, copy edit with live counters, preview of real recipients, one approve
+request from a double click, sending completed, no console errors.
+
+**Carried into later cards:**
+
+- `W7-e2e`: the Edit button has no testid (`data-action="edit-segment"`);
+  adding `segmentEdit` to `testids.ts` is a contract change for the user.
+- `W7-web-polish`: replace `window.confirm`; consider rendering the email
+  HTML in a sandboxed frame in the preview.
+- The builder mirror hard-codes the note limits (10 notes, 300 characters)
+  because the schema does not carry them.
+
 ## 8. Wave 5 · F4: queue → provider at ≤100/s, no duplicates, retries
 
 `W5-reliability` writes its suite alongside the other three agents. The suite

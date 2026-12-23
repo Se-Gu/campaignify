@@ -68,9 +68,12 @@ Current state, kept up to date as each wave lands:
   handling, no `Retry-After`, no consent re-check at send time. A send that
   fails stays `sending`, and its campaign never completes.
 - **Mock provider:** no faults yet.
-- **UI:** no editing, preview or group builder yet. The counters show the
-  worst case next to the template length, which reads oddly when the worst
-  case is shorter (a long fallback with short real names).
+- **UI:** the counters show the worst case next to the template length,
+  which reads oddly when the worst case is shorter (a long fallback with
+  short real names). Discarding unsaved edits asks through the browser's
+  `confirm` dialog. The preview shows plain text, not the rendered email
+  HTML. In `npm run dev` fixture mode every edit returns the same fixture
+  campaign, so edits appear not to stick there (the real stack is fine).
 - **Operations:** no `/metrics` endpoint yet; `/readyz` checks Postgres only.
 - **Seed:** a volume seeded before Wave 2 holds the old 30-user seed; run
   `docker compose down -v` once to get the 5,000-user seed.

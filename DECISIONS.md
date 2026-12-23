@@ -472,3 +472,28 @@ Three changes to the Wave 0 contracts, found while merging Wave 1.
 - **Why:** before anything cites it, a version label has no reader to
   mislead; after, results must be traceable to the exact text.
 - **Decided by:** proposed by Claude at Gate 3.
+
+## D22. Edits and approval: what a human edit means
+
+- **Context:** Wave 4 added segment and copy edits, and approval re-reads
+  the campaign. Three behaviours were open.
+- **Decisions:**
+  - A copy edit records the current `rule_text` as the one the copy was
+    written for, so it clears the stale-copy flag: the marketer has seen the
+    new segment and adjusted the copy (architecture §5).
+  - Approval re-validates the segment and the copy inside its transaction,
+    against the placeholder lengths of the audience at that moment. Consent
+    or user data can change between writing and approving; copy that no
+    longer fits the 160/80 worst case is refused with `not_ready`.
+  - A preview request before copy exists returns 409 `not_ready`.
+- **Alternatives:** keep the stale flag until a regeneration (makes the
+  marketer regenerate copy they already fixed); trust the validation done at
+  edit time (a consent change could push the worst case over the limit after
+  review).
+- **Consequences:** approval runs one more aggregate query. Duplicate
+  approvals are stopped twice over: the compare-and-set on the campaign row
+  and the unique constraint on messages (checked at Gate 4 by removing the
+  status condition from the compare-and-set: the repeat-approval test
+  failed, and the concurrent test still held through the constraint).
+- **Decided by:** proposed by the W4-backend agent; checked and accepted by
+  Claude at Gate 4.
