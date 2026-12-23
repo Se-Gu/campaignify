@@ -46,11 +46,10 @@ alternatives weighed: [DECISIONS.md](DECISIONS.md). API: [docs/api.md](docs/api.
 
 ## Real Claude API
 
-Not tried yet. With `ANTHROPIC_API_KEY` set, segment generation uses the
-Anthropic client (structured output, stop-reason checks, repair loop), but it
-has only been exercised against a local fake server in tests. Copy streaming
-is built in Wave 3; until then a keyed run fails the copy step with an error
-instead of falling back to the mock.
+Not tried yet. With `ANTHROPIC_API_KEY` set, both segment generation and
+streamed copy use the Anthropic client (structured output, stop-reason checks
+before parsing, a repair loop of at most two attempts), but so far it has run
+only against a local fake server in tests, never against the real API.
 
 ## Known limitations
 
@@ -59,17 +58,19 @@ Current state, kept up to date as each wave lands:
 - **LLM:** the mock segment planner matches keywords (cities, gender, ages,
   events in Turkish and English), so it misreads briefs a model would not
   (a brief that names no audience gets "purchased at least 0 times in the
-  last 365 days", which reads oddly). Copy is still a fixed mock. No eval set.
-- **Validation:** segment rules are fully validated. Copy is checked for length
-  in code points only (no worst-case placeholder length, URL allowlist or
-  control characters yet), and its JSON field names are still matched
-  case-insensitively.
+  last 365 days", which reads oddly). The mock's copy follows the brief's
+  language but is a fixed abandoned-cart message: it ignores the offer. No
+  eval set.
+- **Validation:** segment rules and copy are fully validated in code (copy:
+  placeholders, worst-case length in code points, URL allowlist, control
+  characters, strict JSON).
 - **Delivery:** happy path only. No rate limiter, no retries or provider fault
   handling, no `Retry-After`, no consent re-check at send time. A send that
   fails stays `sending`, and its campaign never completes.
 - **Mock provider:** no faults yet.
-- **UI:** no editing, preview or group builder yet; copy counters count the
-  template, not the worst case with placeholders filled in.
+- **UI:** no editing, preview or group builder yet. The counters show the
+  worst case next to the template length, which reads oddly when the worst
+  case is shorter (a long fallback with short real names).
 - **Operations:** no `/metrics` endpoint yet; `/readyz` checks Postgres only.
 - **Seed:** a volume seeded before Wave 2 holds the old 30-user seed; run
   `docker compose down -v` once to get the 5,000-user seed.

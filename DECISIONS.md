@@ -462,3 +462,13 @@ Three changes to the Wave 0 contracts, found while merging Wave 1.
   version. The backend still enforces the limit; the counters only mirror it.
 - **Decided by:** proposed by Claude at Gate 3; approved by the user.
 
+## D21. A prompt version freezes once something cites it
+
+- **Context:** W2 and W3 edited `segment.v1.md` and `content.v1.md` in place,
+  so `llm_generations` rows from mock runs say `v1` for two different texts.
+- **Decision:** a prompt file may be edited in place until an eval report or
+  a real-API run cites its version. From then on any change is a new file
+  (`v2`), and the old one stays.
+- **Why:** before anything cites it, a version label has no reader to
+  mislead; after, results must be traceable to the exact text.
+- **Decided by:** proposed by Claude at Gate 3.

@@ -707,6 +707,34 @@ condition's time window in the segment chips.
   - the counters equal every content golden vector;
   - stream rendering, including a reset.
 
+### Gate 3
+
+Every-gate steps. All three branches passed wave-check; W3-web and
+W3-llm-content passed their tests first time. Fixed at the gate:
+
+- W3-content: a test left its fake generator failing for the last step.
+- W3-web's placeholder parser disagreed with the Go one on single braces and
+  on the fallback of an unknown placeholder; aligned with tests.
+- After the merge, a W3-llm-content test asserted the order of the strict
+  decoder's errors rather than the presence of `invalid_json`.
+- D20 (approved by the user): `SegmentResponse` carries
+  `placeholder_lengths`, so the counters show the real worst case.
+- D21: prompt versions freeze once an eval or a real-API run cites them.
+
+`make test` green on main (Go, web 169, e2e 1). A clean compose up: copy
+streamed in 23 deltas in the brief's language, the counters showed the worst
+case with real lengths (SMS 92/160, template 106), sending completed, no
+console errors.
+
+**Carried into later cards:**
+
+- `W4-backend`: `campaign.Deps` needs the content engine for `UpdateContent`
+  (a `Deps` change and `cmd/*` wiring at Gate 4).
+- `W7-web-polish`: label the counters so a worst case shorter than the
+  template does not confuse; show what happens when a stream fails after
+  deltas were shown.
+- `W7-eval`: the mock copy ignores the offer in the brief.
+
 ## 7. Wave 4 · F3: preview, edit, approve
 
 At the start of the wave, the main session freezes the group builder's
