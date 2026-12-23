@@ -1,9 +1,25 @@
 // Package mockprovider plays the external SMS/email vendor (architecture §8).
 // It imports only the wire contract (providerapi), never our delivery code.
 //
-// Wave 1: endpoints, required Idempotency-Key with replay, and the admin
-// oracle. Faults (latency, 5xx, 429, accept-then-drop) and the rate ceiling
-// come in Wave 5; the fault config is stored and served but not applied yet.
+// What it simulates, per request and in this order:
+//
+//  1. 400 for a missing key or an invalid body (no fault draws);
+//  2. seeded faults: latency (with spikes), then 5xx, else 429 with a
+//     Retry-After that alternates delta-seconds and an HTTP date, else
+//     accept-then-drop;
+//  3. 422 for a reused key with a different payload;
+//  4. the per-channel ceiling: at most RateCeiling accepted requests in any
+//     sliding one-second window, otherwise 429 "rate_limited" and a counted
+//     rate violation;
+//  5. idempotency: a new key is one delivery, a repeated key replays the
+//     recorded response;
+//  6. accept-then-drop: the delivery is recorded and the connection is closed
+//     without a response, so the sender must retry with the same key.
+//
+// Faults reproduce from FaultConfig.Seed: every valid request draws the same
+// fixed number of values from one seeded generator, under the provider lock,
+// so the same sequential request order gives the same outcomes. Concurrent
+// requests draw in arrival order, which the scheduler decides.
 package mockprovider
 
 import (
@@ -13,7 +29,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -25,6 +43,9 @@ import (
 
 // maxRequestBody bounds a send request.
 const maxRequestBody = 64 << 10
+
+// defaultCeiling applies when the config carries no ceiling.
+const defaultCeiling = 100
 
 // FaultConfigFrom converts the environment's fault profile to the wire form.
 func FaultConfigFrom(c platform.MockProviderConfig) providerapi.FaultConfig {
@@ -71,6 +92,8 @@ type Provider struct {
 	deliveries []providerapi.Delivery
 	channels   map[channel.Channel]*channelState
 	nextID     int64
+	rng        *rand.Rand // seeded from cfg.Seed; used only under mu
+	throttles  int        // injected 429s so far; picks the Retry-After format
 }
 
 // New returns a provider starting with cfg.
@@ -90,7 +113,14 @@ func New(cfg providerapi.FaultConfig, clock platform.Clock) *Provider {
 // ServeHTTP implements http.Handler.
 func (p *Provider) ServeHTTP(w http.ResponseWriter, r *http.Request) { p.mux.ServeHTTP(w, r) }
 
+// seedLocked restarts the fault sequence from the configured seed.
+func (p *Provider) seedLocked() {
+	p.rng = rand.New(rand.NewPCG(uint64(p.cfg.Seed), 0x9e3779b97f4a7c15))
+	p.throttles = 0
+}
+
 func (p *Provider) resetLocked() {
+	p.seedLocked()
 	p.keys = map[string]keyed{}
 	p.deliveries = nil
 	p.nextID = 0
@@ -98,6 +128,61 @@ func (p *Provider) resetLocked() {
 	for _, ch := range channel.All() {
 		p.channels[ch] = &channelState{payload: map[string]string{}}
 	}
+}
+
+// faultPlan is what the seeded generator decided for one request.
+type faultPlan struct {
+	delay       time.Duration
+	failStatus  int // 500, 503 or 429 (injected); 0 for none
+	throttleSeq int // which injected 429 this is (0-based)
+	retryAfter  time.Duration
+	drop        bool
+}
+
+// planLocked draws the faults for one request. It always consumes the same
+// five values, whatever the outcome, so one request's result never shifts
+// the draws of the next.
+func (p *Provider) planLocked() faultPlan {
+	uSpike, uErr, uKind, uThrottle, uDrop := p.rng.Float64(), p.rng.Float64(), p.rng.Float64(), p.rng.Float64(), p.rng.Float64()
+	c := p.cfg
+	plan := faultPlan{
+		delay:      time.Duration(c.LatencyMS) * time.Millisecond,
+		retryAfter: time.Duration(c.RetryAfterMS) * time.Millisecond,
+	}
+	if uSpike < c.SpikeRate {
+		plan.delay = time.Duration(c.SpikeLatencyMS) * time.Millisecond
+	}
+	switch {
+	case uErr < c.ErrorRate:
+		plan.failStatus = http.StatusInternalServerError
+		if uKind >= 0.5 {
+			plan.failStatus = http.StatusServiceUnavailable
+		}
+	case uThrottle < c.ThrottleRate:
+		plan.failStatus = http.StatusTooManyRequests
+		plan.throttleSeq = p.throttles
+		p.throttles++
+	default:
+		plan.drop = uDrop < c.DropRate
+	}
+	return plan
+}
+
+type outcomeKind int
+
+const (
+	outcomeAccepted outcomeKind = iota
+	outcomeDropped
+	outcomeKeyReused
+	outcomeRateLimited
+)
+
+// outcome is the result of the stateful part of a send, decided under the lock.
+type outcome struct {
+	kind       outcomeKind
+	resp       response
+	replay     bool
+	retryAfter int // seconds, for outcomeRateLimited
 }
 
 func (p *Provider) send(w http.ResponseWriter, r *http.Request, ch channel.Channel) {
@@ -111,60 +196,160 @@ func (p *Provider) send(w http.ResponseWriter, r *http.Request, ch channel.Chann
 		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
 		return
 	}
+	// Read what is left of the body, so closing the connection later (a
+	// drop) does not turn into a reset for the client.
+	_, _ = io.Copy(io.Discard, io.LimitReader(r.Body, maxRequestBody))
 	d.Channel = string(ch)
 	d.IdempotencyKey = key
 	fp := fingerprint(d)
 
 	p.mu.Lock()
+	plan := p.planLocked()
+	p.mu.Unlock()
+
+	if plan.delay > 0 {
+		if err := p.clock.Sleep(r.Context(), plan.delay); err != nil {
+			return // the client gave up; nothing was recorded
+		}
+	}
+	switch plan.failStatus {
+	case http.StatusTooManyRequests:
+		w.Header().Set(providerapi.HeaderRetryAfter, retryAfterValue(plan.throttleSeq, plan.retryAfter, p.clock.Now()))
+		writeError(w, http.StatusTooManyRequests, "throttled", "injected fault: too many requests")
+		return
+	case http.StatusInternalServerError:
+		writeError(w, http.StatusInternalServerError, "internal", "injected fault: internal error")
+		return
+	case http.StatusServiceUnavailable:
+		if secs := ceilSeconds(plan.retryAfter); secs > 0 {
+			w.Header().Set(providerapi.HeaderRetryAfter, strconv.FormatInt(secs, 10))
+		}
+		writeError(w, http.StatusServiceUnavailable, "unavailable", "injected fault: service unavailable")
+		return
+	}
+
+	out := p.admit(ch, key, fp, d, plan.drop)
+	switch out.kind {
+	case outcomeKeyReused:
+		writeError(w, http.StatusUnprocessableEntity, "idempotency_key_reused",
+			"this Idempotency-Key was used with a different request")
+	case outcomeRateLimited:
+		w.Header().Set(providerapi.HeaderRetryAfter, strconv.Itoa(out.retryAfter))
+		writeError(w, http.StatusTooManyRequests, "rate_limited", "rate_violation: the per-second ceiling for this channel was reached")
+	case outcomeDropped:
+		dropConnection(w)
+	default:
+		if out.replay {
+			w.Header().Set(providerapi.HeaderReplayed, "true")
+		}
+		writeRaw(w, out.resp)
+	}
+}
+
+// admit is the stateful part of a send. Everything from the key lookup to
+// the insert happens under one lock, so concurrent requests with one key
+// make exactly one delivery.
+func (p *Provider) admit(ch channel.Channel, key, fp string, d providerapi.Delivery, drop bool) outcome {
+	p.mu.Lock()
 	defer p.mu.Unlock()
 	cs := p.channels[ch]
 	now := p.clock.Now()
 
-	if prev, ok := p.keys[key]; ok {
-		if prev.fingerprint != fp {
-			writeError(w, http.StatusUnprocessableEntity, "idempotency_key_reused",
-				"this Idempotency-Key was used with a different request")
-			return
+	prev, seen := p.keys[key]
+	if seen && prev.fingerprint != fp {
+		return outcome{kind: outcomeKeyReused}
+	}
+
+	ceiling := p.cfg.RateCeiling
+	if ceiling <= 0 {
+		ceiling = defaultCeiling
+	}
+	pruneWindow(cs, now)
+	if len(cs.window) >= ceiling {
+		cs.stats.RateViolations++
+		wait := cs.window[0].Add(time.Second).Sub(now)
+		return outcome{kind: outcomeRateLimited, retryAfter: int(max(ceilSeconds(wait), 1))}
+	}
+
+	resp := prev.resp
+	if !seen {
+		p.nextID++
+		d.ID = fmt.Sprintf("pm_%08d", p.nextID)
+		d.AcceptedAt = now
+		body, _ := json.Marshal(providerapi.Accepted{ID: d.ID, Status: "accepted"})
+		resp = response{status: http.StatusAccepted, body: body}
+		p.keys[key] = keyed{fingerprint: fp, resp: resp}
+		p.deliveries = append(p.deliveries, d)
+
+		cs.stats.UniqueDeliveries++
+		pk := payloadKey(d)
+		if other, dup := cs.payload[pk]; dup && other != key {
+			cs.stats.DuplicateDeliveries++
+		} else if !dup {
+			cs.payload[pk] = key
 		}
+	}
+
+	// The provider handled the request, so it counts toward the ceiling and
+	// the measured peak even when the response is then dropped.
+	cs.window = append(cs.window, now)
+	if n := int64(len(cs.window)); n > cs.stats.MaxObservedRate {
+		cs.stats.MaxObservedRate = n
+	}
+	if drop {
+		cs.stats.Dropped++
+		return outcome{kind: outcomeDropped}
+	}
+	cs.stats.Accepted++
+	if seen {
 		cs.stats.Replays++
-		p.countAccepted(cs, now)
-		w.Header().Set(providerapi.HeaderReplayed, "true")
-		writeRaw(w, prev.resp)
-		return
 	}
-
-	// A new key: a new delivery.
-	p.nextID++
-	d.ID = fmt.Sprintf("pm_%08d", p.nextID)
-	d.AcceptedAt = now
-	body, _ := json.Marshal(providerapi.Accepted{ID: d.ID, Status: "accepted"})
-	resp := response{status: http.StatusAccepted, body: body}
-	p.keys[key] = keyed{fingerprint: fp, resp: resp}
-	p.deliveries = append(p.deliveries, d)
-
-	cs.stats.UniqueDeliveries++
-	pk := payloadKey(d)
-	if other, seen := cs.payload[pk]; seen && other != key {
-		cs.stats.DuplicateDeliveries++
-	} else if !seen {
-		cs.payload[pk] = key
-	}
-	p.countAccepted(cs, now)
-	writeRaw(w, resp)
+	return outcome{kind: outcomeAccepted, resp: resp, replay: seen}
 }
 
-// countAccepted records one 2xx and updates the sliding one-second maximum.
-func (p *Provider) countAccepted(cs *channelState, now time.Time) {
-	cs.stats.Accepted++
+// pruneWindow forgets accept times older than one second.
+func pruneWindow(cs *channelState, now time.Time) {
 	cutoff := now.Add(-time.Second)
 	i := 0
 	for i < len(cs.window) && !cs.window[i].After(cutoff) {
 		i++
 	}
-	cs.window = append(cs.window[i:], now)
-	if n := int64(len(cs.window)); n > cs.stats.MaxObservedRate {
-		cs.stats.MaxObservedRate = n
+	cs.window = cs.window[i:]
+}
+
+// dropConnection closes the connection without writing a response, after the
+// delivery was recorded: the lost-response case. Hijacking is the real thing;
+// aborting the handler is the fallback where hijacking is not available.
+func dropConnection(w http.ResponseWriter) {
+	if hj, ok := w.(http.Hijacker); ok {
+		if conn, _, err := hj.Hijack(); err == nil {
+			_ = conn.Close()
+			return
+		}
 	}
+	panic(http.ErrAbortHandler)
+}
+
+// ceilSeconds rounds d up to whole seconds (never negative).
+func ceilSeconds(d time.Duration) int64 {
+	if d <= 0 {
+		return 0
+	}
+	return int64((d + time.Second - 1) / time.Second)
+}
+
+// retryAfterValue is the Retry-After of the n-th injected 429: delta-seconds
+// for even n, an HTTP date for odd n. Both mean "not before now+d" rounded up
+// to a whole second, because the HTTP date has no sub-second part.
+func retryAfterValue(n int, d time.Duration, now time.Time) string {
+	if n%2 == 0 {
+		return strconv.FormatInt(ceilSeconds(d), 10)
+	}
+	t := now.Add(d)
+	if whole := t.Truncate(time.Second); whole.Before(t) {
+		t = whole.Add(time.Second)
+	}
+	return t.UTC().Format(http.TimeFormat)
 }
 
 func decodeSend(r *http.Request, ch channel.Channel) (providerapi.Delivery, error) {
@@ -264,6 +449,7 @@ func (p *Provider) setConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	p.mu.Lock()
 	p.cfg = c
+	p.seedLocked() // new faults start a new reproducible sequence
 	p.mu.Unlock()
 	writeJSON(w, http.StatusOK, c)
 }
@@ -287,7 +473,8 @@ func validateConfig(c providerapi.FaultConfig) error {
 	return errors.Join(errs...)
 }
 
-// reset forgets every key, delivery and counter; the config stays.
+// reset forgets every key, delivery and counter and restarts the fault
+// sequence from the seed; the config stays.
 func (p *Provider) reset(w http.ResponseWriter, _ *http.Request) {
 	p.mu.Lock()
 	p.resetLocked()
