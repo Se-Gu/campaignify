@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -206,8 +207,12 @@ func TestGenerateContentRepairsInvalidJSON(t *testing.T) {
 			reset = &(*evs)[i]
 		}
 	}
-	if reset == nil || len(reset.Errors) == 0 || reset.Errors[0].Code != validation.CodeInvalidJSON {
-		t.Fatalf("reset = %+v, want invalid_json", reset)
+	// The strict decoder reports problems in the order it meets them (here
+	// unknown fields before the truncation), so look for the code anywhere.
+	if reset == nil || !slices.ContainsFunc(reset.Errors, func(e validation.FieldError) bool {
+		return e.Code == validation.CodeInvalidJSON
+	}) {
+		t.Fatalf("reset = %+v, want an invalid_json error", reset)
 	}
 	assertContentRows(t, rows(t, db), false, true)
 }
