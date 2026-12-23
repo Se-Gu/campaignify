@@ -5,6 +5,8 @@
 // `completed`, and in every non-happy state.
 
 import { readFileSync } from 'node:fs'
+// Node's own URL: under the jsdom environment the global URL is jsdom's.
+import { URL as NodeURL } from 'node:url'
 import { enableAutoUnmount, flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createMemoryHistory } from 'vue-router'
@@ -19,7 +21,7 @@ enableAutoUnmount(afterEach)
 const CAMPAIGN = '7c9e6679-7425-40de-944b-e07fc1f90ae7'
 
 function fixtureEvents(): SseEvent[] {
-  const text = readFileSync(new URL('../../../contracts/fixtures/sse/progress.sse', import.meta.url), 'utf8')
+  const text = readFileSync(new NodeURL('../../../contracts/fixtures/sse/progress.sse', import.meta.url), 'utf8')
   const p = new SseParser()
   return [...p.feed(text), ...p.end()]
 }
