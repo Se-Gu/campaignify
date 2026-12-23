@@ -79,14 +79,20 @@ func retryAfterCases() []retryAfterCase {
 	soon := func(name string, h func(time.Time) string, d time.Duration) retryAfterCase {
 		return retryAfterCase{name: name, header: h, minWait: d - 500*time.Millisecond, maxWait: d + raSlack}
 	}
+	// An HTTP date has one-second resolution: "now + d" formatted as a date
+	// lands between d-1s and d after now, and honouring it means waiting
+	// until that date, so the floor is d-1s (less a little scheduling slack).
+	dated := func(name string, h func(time.Time) string, d time.Duration) retryAfterCase {
+		return retryAfterCase{name: name, header: h, minWait: d - time.Second - 100*time.Millisecond, maxWait: d + raSlack}
+	}
 	return []retryAfterCase{
 		// Both valid formats.
 		soon("delta_seconds", func(time.Time) string { return "2" }, 2*time.Second),
-		soon("http_date_imf_fixdate", func(now time.Time) string { return now.Add(3 * time.Second).UTC().Format(http.TimeFormat) }, 3*time.Second),
-		soon("http_date_rfc850", func(now time.Time) string {
+		dated("http_date_imf_fixdate", func(now time.Time) string { return now.Add(3 * time.Second).UTC().Format(http.TimeFormat) }, 3*time.Second),
+		dated("http_date_rfc850", func(now time.Time) string {
 			return now.Add(3 * time.Second).UTC().Format("Monday, 02-Jan-06 15:04:05 GMT")
 		}, 3*time.Second),
-		soon("http_date_asctime", func(now time.Time) string { return now.Add(3 * time.Second).UTC().Format("Mon Jan _2 15:04:05 2006") }, 3*time.Second),
+		dated("http_date_asctime", func(now time.Time) string { return now.Add(3 * time.Second).UTC().Format("Mon Jan _2 15:04:05 2006") }, 3*time.Second),
 
 		// Retry now.
 		{name: "zero", header: func(time.Time) string { return "0" }, minWait: 0, maxWait: raSlack},

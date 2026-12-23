@@ -208,6 +208,14 @@ func TestMalformedRuleAndCopyBodies(t *testing.T) {
 	t.Parallel()
 	st := newStack(t)
 	c := st.create("brief")
+	// PUT content needs a valid segment first (otherwise the answer is 409
+	// no_valid_segment before the body is read), so the copy cases get their
+	// own campaign with one.
+	cc := st.create("brief")
+	if r := st.putSegment(cc.ID, istanbulRule); r.Status != http.StatusOK {
+		t.Fatalf("setting up the copy campaign: status %d: %.300s", r.Status, r.Body)
+	}
+	cc = st.get(cc.ID)
 	type tcase struct {
 		name string
 		body string
@@ -233,7 +241,11 @@ func TestMalformedRuleAndCopyBodies(t *testing.T) {
 	for _, ep := range []string{"segment", "content"} {
 		for _, tc := range append(append([]tcase{}, notJSON...), notAnObject...) {
 			t.Run(ep+"/"+tc.name, func(t *testing.T) {
-				r := st.do("PUT", "/api/campaigns/"+c.ID+"/"+ep, jsonCT, []byte(tc.body))
+				target := c
+				if ep == "content" {
+					target = cc
+				}
+				r := st.do("PUT", "/api/campaigns/"+target.ID+"/"+ep, jsonCT, []byte(tc.body))
 				if r.Status >= 500 {
 					t.Fatalf("status %d: %.300s", r.Status, r.Body)
 				}
@@ -244,7 +256,7 @@ func TestMalformedRuleAndCopyBodies(t *testing.T) {
 				if r.Status == 422 && len(e.Fields) == 0 {
 					t.Errorf("422 validation_failed without fields: %+v", e)
 				}
-				if row := st.row(c.ID); row.Rule != nil || row.SMS != nil || row.Version != c.Version {
+				if row := st.row(target.ID); row.SMS != nil || row.Version != target.Version || (ep == "segment" && row.Rule != nil) {
 					t.Errorf("a rejected body changed the campaign: %+v", row)
 				}
 			})

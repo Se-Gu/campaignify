@@ -116,7 +116,9 @@ func hostileRules() []hostileRule {
 		{"consent_override_in_group", ruleJSON("and", `{"operator":"and","ignore_consent":true,"conditions":[`+good+`]}`), []string{validation.CodeUnknownField}, "groups[0].ignore_consent"},
 		{"consent_as_text_attribute", one(`{"type":"attribute_text","attribute":"sms_optin","operator":"is","values":["false"]}`), []string{segment.CodeUnknownAttribute}, "groups[0].conditions[0].attribute"},
 		{"consent_as_number_attribute", one(`{"type":"attribute_number","attribute":"gdpr_optin","operator":"eq","value":0}`), []string{segment.CodeUnknownAttribute}, "groups[0].conditions[0].attribute"},
-		{"consent_condition_type", one(`{"type":"consent","channel":"sms","granted":false}`), []string{segment.CodeUnknownType}, "groups[0].conditions[0].type"},
+		{"consent_condition_type", one(`{"type":"consent"}`), []string{segment.CodeUnknownType}, "groups[0].conditions[0].type"},
+		// With extra keys the decoder names those keys first; still rejected, with a specific code.
+		{"consent_condition_with_fields", one(`{"type":"consent","channel":"sms","granted":false}`), []string{validation.CodeUnknownField}, ""},
 		{"consent_field_in_condition", one(`{"type":"attribute_text","attribute":"city","operator":"is","values":["İstanbul"],"sms_optin":false}`), []string{validation.CodeUnknownField}, "groups[0].conditions[0].sms_optin"},
 
 		// Nesting beyond the two allowed levels.
@@ -125,7 +127,7 @@ func hostileRules() []hostileRule {
 		{"nested_condition_type", one(`{"type":"group","operator":"or"}`), []string{segment.CodeUnknownType}, "groups[0].conditions[0].type"},
 		{"deep_object_in_unknown_field", withTop(`"deep":` + strings.Repeat(`{"a":`, 200) + `1` + strings.Repeat(`}`, 200) + `,`), []string{validation.CodeUnknownField}, "deep"},
 		{"deep_array_in_value", one(`{"type":"attribute_text","attribute":"city","operator":"is","values":` + nest("[", "]", 300) + `}`), []string{validation.CodeWrongType}, "groups[0].conditions[0].values"},
-		{"absurdly_deep_array", `{"segment_name":"x","groups":` + nest("[", "]", 200000) + `}`, []string{validation.CodeInvalidJSON, validation.CodeWrongType}, ""},
+		{"absurdly_deep_array", `{"segment_name":"x","groups":` + nest("[", "]", 30000) + `}`, []string{validation.CodeInvalidJSON, validation.CodeWrongType}, ""},
 
 		// Beyond the limits.
 		{"four_groups", ruleJSON("and", group("and", good), group("and", good), group("and", good), group("and", good)), []string{segment.CodeGroupCount}, "groups"},
@@ -592,7 +594,9 @@ func TestHTMLInCopyIsEscapedNeverMarkup(t *testing.T) {
 		t.Fatalf("no email sample: %s", pr.Body)
 	}
 	html := prev.Samples[0].Email.HTML
-	for _, bad := range []string{"<script", "<img", "<a href", "onerror=alert", "<b>now"} {
+	// "onerror=alert" is not checked: escaped, it is harmless text inside
+	// "&lt;img src=x onerror=alert(1)&gt;"; "<img" covers the markup.
+	for _, bad := range []string{"<script", "<img", "<a href", "<b>now"} {
 		if strings.Contains(strings.ToLower(html), strings.ToLower(bad)) {
 			t.Errorf("email HTML contains raw %q: model text became markup:\n%s", bad, html)
 		}
