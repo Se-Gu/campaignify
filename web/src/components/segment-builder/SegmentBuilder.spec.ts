@@ -111,6 +111,30 @@ describe('SegmentBuilder offers exactly what the schema offers', () => {
     expect(c.findAll('input[type="checkbox"]')).toHaveLength(0)
   })
 
+  it('every limit in a hint comes from the schema, not from the component', () => {
+    const odd = {
+      ...schema,
+      limits: {
+        max_groups: 7,
+        max_conditions_per_group: 9,
+        max_values: 4,
+        min_days: 3,
+        max_days: 123,
+        min_count: 2,
+        max_count: 77,
+        max_segment_name_length: 61,
+      },
+    }
+    const w = mountBuilder({ schema: odd })
+    const hints = w.findAll('.hint').map((h) => h.text().replace(/\s+/g, ' '))
+    expect(hints).toContain('27 / 61') // the name counter
+    expect(hints).toContain('1 of up to 4') // values of the text condition
+    expect(hints).toContain('2 of up to 9') // conditions in the group
+    expect(hints).toContain('1 of up to 7 groups')
+    expect(hints).toContain('2 to 77') // event count
+    expect(hints).toContain('3 to 123') // event window in days
+  })
+
   it('every control has a label', () => {
     const w = mountBuilder()
     for (const el of w.findAll('input:not([type="checkbox"]), select')) {

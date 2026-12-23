@@ -34,6 +34,14 @@ describe('router', () => {
     },
   )
 
+  it('puts the page in the document title', async () => {
+    const r = createAppRouter(createMemoryHistory())
+    await r.push('/campaigns/new')
+    expect(document.title).toBe('New campaign · Campaign Composer')
+    await r.push('/nowhere')
+    expect(document.title).toBe('Page not found · Campaign Composer')
+  })
+
   it('redirects /campaigns to the list', async () => {
     const r = createAppRouter(createMemoryHistory())
     await r.push('/campaigns')

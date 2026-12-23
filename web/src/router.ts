@@ -10,21 +10,28 @@ import DashboardView from './views/DashboardView.vue'
 import NotFoundView from './views/NotFoundView.vue'
 
 export const routes: RouteRecordRaw[] = [
-  { path: '/', name: 'campaigns', component: CampaignListView },
+  { path: '/', name: 'campaigns', component: CampaignListView, meta: { title: 'Campaigns' } },
   // The list lives at "/"; people type "/campaigns" anyway.
   { path: '/campaigns', redirect: { name: 'campaigns' } },
-  { path: '/campaigns/new', name: 'campaign-new', component: ComposerView },
-  { path: '/campaigns/:id', name: 'campaign', component: ComposerView, props: true },
+  { path: '/campaigns/new', name: 'campaign-new', component: ComposerView, meta: { title: 'New campaign' } },
+  { path: '/campaigns/:id', name: 'campaign', component: ComposerView, props: true, meta: { title: 'Campaign' } },
   {
     path: '/campaigns/:id/dashboard',
     name: 'campaign-dashboard',
     component: DashboardView,
     props: true,
+    meta: { title: 'Delivery' },
   },
-  { path: '/:rest(.*)*', name: 'not-found', component: NotFoundView },
+  { path: '/:rest(.*)*', name: 'not-found', component: NotFoundView, meta: { title: 'Page not found' } },
 ]
 
 // History is injectable so tests can use createMemoryHistory().
 export function createAppRouter(history: RouterHistory = createWebHistory()) {
-  return createRouter({ history, routes })
+  const router = createRouter({ history, routes })
+  // The tab and screen readers announce where the user is.
+  router.afterEach((to) => {
+    const title = typeof to.meta.title === 'string' ? to.meta.title : null
+    document.title = title === null ? 'Campaign Composer' : `${title} · Campaign Composer`
+  })
+  return router
 }
