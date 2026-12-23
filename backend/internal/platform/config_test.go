@@ -53,6 +53,20 @@ func TestLoadPicksAnthropicWhenKeyIsSet(t *testing.T) {
 	}
 }
 
+func TestLoadGatewayWithBearerToken(t *testing.T) {
+	c, err := LoadFrom(env(map[string]string{
+		"ANTHROPIC_AUTH_TOKEN": "or-test-not-real",
+		"ANTHROPIC_BASE_URL":   "https://openrouter.ai/api",
+	}), ":1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.LLM.Provider != LLMProviderAnthropic || c.LLM.BaseURL != "https://openrouter.ai/api" || c.LLM.APIKey.IsSet() {
+		t.Errorf("provider %q, base %q, api key set %v; want anthropic via the gateway with only the token",
+			c.LLM.Provider, c.LLM.BaseURL, c.LLM.APIKey.IsSet())
+	}
+}
+
 func TestLoadOverrides(t *testing.T) {
 	c, err := LoadFrom(env(map[string]string{
 		"RATE_LIMIT_PER_SECOND": "50", "SEND_DEADLINE": "90s", "URL_ALLOWLIST": " Example.com, ,shop.test ",
@@ -86,6 +100,9 @@ func TestLoadRejectsInvalidValues(t *testing.T) {
 		"unknown effort":                     {"ANTHROPIC_EFFORT": "extreme"},
 		"probability out of range":           {"MOCK_ERROR_RATE": "1.5"},
 		"job timeout below provider timeout": {"JOB_TIMEOUT": "5s"},
+		"key and token both set":             {"ANTHROPIC_API_KEY": "a", "ANTHROPIC_AUTH_TOKEN": "b"},
+		"base URL without scheme":            {"ANTHROPIC_BASE_URL": "openrouter.ai/api"},
+		"base URL other scheme":              {"ANTHROPIC_BASE_URL": "ftp://openrouter.ai/api"},
 	}
 	for name, kv := range cases {
 		t.Run(name, func(t *testing.T) {

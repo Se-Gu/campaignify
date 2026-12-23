@@ -43,6 +43,8 @@ type fakeAPI struct {
 	calls   int
 	path    string
 	keyOK   bool
+	auth    string // the Authorization header
+	apiKey  string // the X-Api-Key header
 	request map[string]any
 }
 
@@ -54,6 +56,7 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// SDK v2.27 sends WithAPIKey as "Authorization: Bearer <key>"; older
 	// versions used X-Api-Key. Either way the configured key must arrive.
 	f.keyOK = r.Header.Get("X-Api-Key") == testKey || r.Header.Get("Authorization") == "Bearer "+testKey
+	f.auth, f.apiKey = r.Header.Get("Authorization"), r.Header.Get("X-Api-Key")
 	f.request = nil
 	_ = json.Unmarshal(raw, &f.request)
 	f.mu.Unlock()
@@ -97,6 +100,30 @@ func segmentRequest() llm.Request {
 		Messages:  []llm.Message{{Role: llm.RoleUser, Text: "<brief>\nİstanbul\n</brief>"}},
 		Schema:    segment.NewEngine().OutputSchema(),
 		MaxTokens: 8000,
+	}
+}
+
+// A gateway (D27): ANTHROPIC_BASE_URL is where the call goes, and
+// ANTHROPIC_AUTH_TOKEN is sent as a Bearer token with no X-Api-Key.
+func TestAnthropicGatewayUsesBaseURLAndBearerToken(t *testing.T) {
+	f := &fakeAPI{status: http.StatusOK, body: messageJSON("end_turn", ruleText)}
+	srv := httptest.NewServer(f)
+	t.Cleanup(srv.Close)
+	cfg := anthropicConfig()
+	cfg.APIKey = ""
+	cfg.AuthToken = platform.Secret("gateway-token-not-real")
+	cfg.BaseURL = srv.URL + "/gateway/api"
+	client := llm.NewAnthropic(cfg, option.WithMaxRetries(0))
+	if _, err := client.Complete(context.Background(), segmentRequest()); err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.path != "/gateway/api/v1/messages" {
+		t.Errorf("path = %q, want /gateway/api/v1/messages", f.path)
+	}
+	if f.auth != "Bearer gateway-token-not-real" || f.apiKey != "" {
+		t.Errorf("Authorization %q, X-Api-Key %q; want only the Bearer token", f.auth, f.apiKey)
 	}
 }
 

@@ -15,8 +15,8 @@ func New(cfg platform.LLMConfig, clock platform.Clock) (Client, error) {
 	case platform.LLMProviderMock:
 		return NewMock(clock, cfg.MockChunkDelay), nil
 	case platform.LLMProviderAnthropic:
-		if !cfg.APIKey.IsSet() {
-			return nil, errors.New("llm: the anthropic provider needs ANTHROPIC_API_KEY")
+		if !cfg.APIKey.IsSet() && !cfg.AuthToken.IsSet() {
+			return nil, errors.New("llm: the anthropic provider needs ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN")
 		}
 		if cfg.Model == "" {
 			return nil, errors.New("llm: the anthropic provider needs ANTHROPIC_MODEL")

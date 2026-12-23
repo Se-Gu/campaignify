@@ -617,3 +617,25 @@ Three changes to the Wave 0 contracts, found while merging Wave 1.
   sends nothing. Authentication and an `Origin` check would close that.
 - **Decided by:** the user, on Claude's recommendation, at Gate 7.
 
+## D27. Claude through an Anthropic-compatible gateway (OpenRouter)
+
+- **Context:** the user has no Anthropic API key, only an OpenRouter key.
+  OpenRouter serves Claude models and accepts the Anthropic Messages format
+  at `https://openrouter.ai/api`, with the key as a Bearer token. The client
+  ignored `ANTHROPIC_BASE_URL` on purpose and only sent an API key.
+- **Decision:** two optional settings, `ANTHROPIC_BASE_URL` and
+  `ANTHROPIC_AUTH_TOKEN` (sent as `Authorization: Bearer`, the alternative to
+  `ANTHROPIC_API_KEY`; setting both is a config error). The model name is the
+  gateway's (`anthropic/claude-opus-5.5`). Same SDK, same request, same
+  validator and repair loop: only the address and the credential change.
+- **Alternatives:** the OpenAI-compatible chat API that OpenRouter and other
+  vendors offer (a second client with weaker structured-output guarantees);
+  a non-Claude model such as DeepSeek (cheaper, but no evidence about Claude,
+  which the case asks for).
+- **Consequences:** a gateway adds a hop we do not control: it may drop or
+  rename request fields. Structured outputs, effort and streaming worked in
+  the first real call (segment and copy valid on the first attempt, copy
+  streamed in 67 deltas), but our validator stays the guarantee. Reports and
+  the README say "via OpenRouter", never "the Anthropic API".
+- **Decided by:** the user, on Claude's recommendation.
+

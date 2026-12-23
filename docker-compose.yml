@@ -64,6 +64,8 @@ services:
       <<: *backend-env
       # Passed through from the host only when set; absent means the mock LLM.
       ANTHROPIC_API_KEY:
+      ANTHROPIC_AUTH_TOKEN:
+      ANTHROPIC_BASE_URL:
       ANTHROPIC_MODEL:
       ANTHROPIC_EFFORT:
       LLM_PROVIDER:

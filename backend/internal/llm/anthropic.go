@@ -40,15 +40,21 @@ type Anthropic struct {
 var _ Client = (*Anthropic)(nil)
 
 // NewAnthropic returns the API client for cfg. It ignores the SDK's
-// environment defaults (ANTHROPIC_BASE_URL, profiles, other credentials), so
-// the only inputs are cfg and opts; tests pass option.WithBaseURL to point
-// it at a local server. The SDK's own retries (429, 529, connection errors)
+// environment defaults (profiles, other credentials), so the only inputs are
+// cfg and opts: the base URL and the credential come from platform config
+// (D27), and tests pass option.WithBaseURL to point it at a local server. The SDK's own retries (429, 529, connection errors)
 // stay on; the caller's context bounds the total time.
 func NewAnthropic(cfg platform.LLMConfig, opts ...option.RequestOption) *Anthropic {
-	all := append([]option.RequestOption{
-		option.WithoutEnvironmentDefaults(),
-		option.WithAPIKey(cfg.APIKey.Reveal()),
-	}, opts...)
+	all := []option.RequestOption{option.WithoutEnvironmentDefaults()}
+	if cfg.AuthToken.IsSet() {
+		all = append(all, option.WithAuthToken(cfg.AuthToken.Reveal()))
+	} else {
+		all = append(all, option.WithAPIKey(cfg.APIKey.Reveal()))
+	}
+	if cfg.BaseURL != "" {
+		all = append(all, option.WithBaseURL(cfg.BaseURL))
+	}
+	all = append(all, opts...) // tests override the base URL
 	return &Anthropic{
 		client: anthropic.NewClient(all...),
 		model:  cfg.Model,

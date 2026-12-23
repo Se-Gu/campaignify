@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -39,12 +40,21 @@ const (
 // LLMConfig configures the llm.Client (architecture §7.4, §7.6).
 type LLMConfig struct {
 	// Provider is "mock" or "anthropic". LLM_PROVIDER overrides; otherwise
-	// it is "anthropic" when ANTHROPIC_API_KEY is set, else "mock".
+	// it is "anthropic" when ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN is
+	// set, else "mock".
 	Provider string
-	APIKey   Secret        // ANTHROPIC_API_KEY; never logged
-	Model    string        // ANTHROPIC_MODEL (default claude-opus-5-5)
-	Effort   string        // ANTHROPIC_EFFORT: low|medium|high|xhigh|max (default medium)
-	Timeout  time.Duration // LLM_TIMEOUT: bounds one generation attempt (default 120s)
+	APIKey   Secret // ANTHROPIC_API_KEY, sent as x-api-key; never logged
+	// AuthToken is sent as "Authorization: Bearer" instead of an API key
+	// (ANTHROPIC_AUTH_TOKEN), as an Anthropic-compatible gateway such as
+	// OpenRouter expects (D27). Set one of the two.
+	AuthToken Secret
+	// BaseURL points the client at an Anthropic-compatible endpoint
+	// (ANTHROPIC_BASE_URL, e.g. https://openrouter.ai/api); empty means
+	// Anthropic's own API.
+	BaseURL string
+	Model   string        // ANTHROPIC_MODEL (default claude-opus-5-5)
+	Effort  string        // ANTHROPIC_EFFORT: low|medium|high|xhigh|max (default medium)
+	Timeout time.Duration // LLM_TIMEOUT: bounds one generation attempt (default 120s)
 	// MockChunkDelay is the pause between the mock's text chunks
 	// (MOCK_LLM_CHUNK_DELAY, default 25ms). Tests set 0.
 	MockChunkDelay time.Duration
@@ -133,6 +143,8 @@ func LoadFrom(lookup func(string) (string, bool), defaultHTTPAddr string) (Confi
 		ValkeyAddr:  r.str("VALKEY_ADDR", "valkey:6379"),
 		LLM: LLMConfig{
 			APIKey:         Secret(r.str("ANTHROPIC_API_KEY", "")),
+			AuthToken:      Secret(r.str("ANTHROPIC_AUTH_TOKEN", "")),
+			BaseURL:        r.str("ANTHROPIC_BASE_URL", ""),
 			Model:          r.str("ANTHROPIC_MODEL", "claude-opus-5-5"),
 			Effort:         r.str("ANTHROPIC_EFFORT", "medium"),
 			Timeout:        r.dur("LLM_TIMEOUT", 120*time.Second),
@@ -176,13 +188,19 @@ func LoadFrom(lookup func(string) (string, bool), defaultHTTPAddr string) (Confi
 		c.LLM.Provider = provider
 	case provider != "":
 		r.fail("LLM_PROVIDER", provider, "want mock or anthropic")
-	case c.LLM.APIKey.IsSet():
+	case c.LLM.APIKey.IsSet() || c.LLM.AuthToken.IsSet():
 		c.LLM.Provider = LLMProviderAnthropic
 	default:
 		c.LLM.Provider = LLMProviderMock
 	}
-	if c.LLM.Provider == LLMProviderAnthropic && !c.LLM.APIKey.IsSet() {
-		r.errs = append(r.errs, errors.New("LLM_PROVIDER=anthropic needs ANTHROPIC_API_KEY"))
+	if c.LLM.Provider == LLMProviderAnthropic && !c.LLM.APIKey.IsSet() && !c.LLM.AuthToken.IsSet() {
+		r.errs = append(r.errs, errors.New("LLM_PROVIDER=anthropic needs ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN"))
+	}
+	r.check(!(c.LLM.APIKey.IsSet() && c.LLM.AuthToken.IsSet()), "set ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN, not both")
+	if c.LLM.BaseURL != "" {
+		if u, err := url.Parse(c.LLM.BaseURL); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+			r.fail("ANTHROPIC_BASE_URL", c.LLM.BaseURL, "want an http(s) URL such as https://openrouter.ai/api")
+		}
 	}
 	switch c.LLM.Effort {
 	case "low", "medium", "high", "xhigh", "max":
