@@ -4,11 +4,16 @@
 // golden vectors): worst-case length with placeholders filled, in Unicode code
 // points, plus the SMS encoding and parts. The server's validator decides what
 // is valid; these numbers only give instant feedback.
-import { computed } from 'vue'
+//
+// The fields are editable when the campaign is editable and nothing streams.
+// An edit is a local draft; "Save copy" emits it and the parent sends the PUT,
+// so the server's validator (the same one the model's output passes through)
+// has the last word, and its 422 field errors are shown under each field.
+import { computed, ref, watch } from 'vue'
 import type { Content, ContentField, ErrorBody } from '../api/types.ts'
 import { TESTIDS } from '../testids.ts'
 import ErrorNotice from '../ui/ErrorNotice.vue'
-import type { ContentStreamState, ContentText } from './contentStream.ts'
+import { emptyText, type ContentStreamState, type ContentText } from './contentStream.ts'
 import { measureContent, parseTemplate, placeholderIssues, type PlaceholderLengths } from './copyMeasure.ts'
 import { counterView, encodingView } from './copyView.ts'
 
@@ -28,19 +33,102 @@ const props = defineProps<{
    * counters use the fallbacks only and say so.
    */
   placeholderLengths?: PlaceholderLengths | null
+  /** a PUT …/content is in flight */
+  saving?: boolean
+  /** the last save's error; `fields` (paths sms, email_subject, email_body) show under each field */
+  saveError?: ErrorBody | null
 }>()
-defineEmits<{ generate: []; cancel: [] }>()
+const emit = defineEmits<{
+  generate: []
+  cancel: []
+  save: [content: Content]
+  /** the marketer typed or discarded: the parent forgets the last save error */
+  edit: []
+  /** there are unsaved edits */
+  dirty: [dirty: boolean]
+}>()
+
+const FIELDS = ['sms', 'email_subject', 'email_body'] as const
 
 /**
  * What the cards show: the live text while streaming; after content.error the
  * last attempt (the copy the human will fix); otherwise the saved copy. A
  * stream cut off or stopped saved nothing, so the saved copy shows again.
  */
-const text = computed<ContentText | null>(() => {
+const base = computed<ContentText | null>(() => {
   const s = props.stream
   if (s !== null && (props.streaming || s.error !== null)) return s.text
   return props.content
 })
+
+// The marketer's unsaved edits. It starts from whatever is shown (the saved
+// copy, or the last attempt after generation_failed) on the first keystroke,
+// and is dropped when a stream starts or the saved copy changes.
+const draft = ref<ContentText | null>(null)
+const text = computed<ContentText | null>(() => (props.streaming ? base.value : (draft.value ?? base.value)))
+
+watch(
+  () => (props.content === null ? null : JSON.stringify(props.content)),
+  () => {
+    draft.value = null
+  },
+)
+watch(
+  () => props.streaming,
+  (on) => {
+    if (on) draft.value = null
+  },
+)
+
+const dirty = computed(() => {
+  const d = draft.value
+  if (d === null) return false
+  const c = props.content
+  return c === null || FIELDS.some((f) => d[f] !== c[f])
+})
+watch(dirty, (d) => emit('dirty', d))
+// A save that ended without an error is saved: the draft has done its job, even
+// when the server's answer equals the old copy (it may normalise whitespace).
+watch(
+  () => props.saving,
+  (now, was) => {
+    if (was && !now && !props.saveError) draft.value = null
+  },
+)
+
+const canEdit = computed(() => props.editable && !props.streaming && !props.saving && hasText.value)
+
+function onInput(field: ContentField, value: string) {
+  draft.value = { ...(text.value ?? emptyText()), [field]: value }
+  emit('edit')
+}
+function discard() {
+  draft.value = null
+  emit('edit')
+}
+function save() {
+  if (!dirty.value || props.saving || text.value === null) return
+  emit('save', { sms: text.value.sms, email_subject: text.value.email_subject, email_body: text.value.email_body })
+}
+
+/** The server's 422 field errors, by field; whatever else it said about the document as a whole. */
+const saveFields = computed(() => {
+  const out: Record<ContentField, string[]> = { sms: [], email_subject: [], email_body: [] }
+  const rest: string[] = []
+  for (const f of props.saveError?.fields ?? []) {
+    if (f.path === 'sms' || f.path === 'email_subject' || f.path === 'email_body') out[f.path].push(f.message)
+    else rest.push(f.path ? `${f.path}: ${f.message}` : f.message)
+  }
+  return { byField: out, rest }
+})
+/** A save error with no field detail (not_editable, 500, no connection). */
+const saveFailure = computed(() => {
+  const e = props.saveError
+  return e && (e.fields ?? []).length === 0 ? e : null
+})
+
+/** The banner carries the regenerate action; the header button steps aside. */
+const showStale = computed(() => props.copyStale && !props.streaming && hasText.value)
 
 const streamError = computed(() => props.stream?.error ?? null)
 const resets = computed(() => props.stream?.resets ?? [])
@@ -99,7 +187,7 @@ const placeholder = computed(() => (repairing.value ? 'Rewriting…' : 'Waiting 
         </p>
         <button v-if="streaming" type="button" class="btn" @click="$emit('cancel')">Stop</button>
         <button
-          v-else-if="editable && hasSegment"
+          v-else-if="editable && hasSegment && !showStale"
           type="button"
           class="btn"
           :data-testid="hasText ? TESTIDS.copyRegenerate : TESTIDS.copyGenerate"
@@ -110,8 +198,17 @@ const placeholder = computed(() => (repairing.value ? 'Rewriting…' : 'Waiting 
       </div>
     </div>
 
-    <div v-if="copyStale && !streaming" class="notice notice-warn" :data-testid="TESTIDS.copyStaleBanner">
-      The audience changed after this copy was written. Check it still fits, or regenerate it.
+    <div v-if="showStale" class="notice notice-warn stale" role="status" :data-testid="TESTIDS.copyStaleBanner">
+      <span>The audience changed after this copy was written. Check it still fits, or regenerate it.</span>
+      <button
+        v-if="editable && hasSegment"
+        type="button"
+        class="btn"
+        :data-testid="TESTIDS.copyRegenerate"
+        @click="$emit('generate')"
+      >
+        Regenerate copy
+      </button>
     </div>
 
     <p v-if="repairing" class="notice notice-warn" data-repair="active">
@@ -151,10 +248,11 @@ const placeholder = computed(() => (repairing.value ? 'Rewriting…' : 'Waiting 
           :data-testid="TESTIDS.copySms"
           :value="text.sms"
           :placeholder="waiting || (streaming && text.sms === '') ? placeholder : undefined"
-          :aria-invalid="sms.over !== null"
+          :aria-invalid="sms.over !== null || saveFields.byField.sms.length > 0"
           aria-describedby="copy-sms-info"
           rows="3"
-          readonly
+          :readonly="!canEdit"
+          @input="onInput('sms', ($event.target as HTMLTextAreaElement).value)"
         />
         <p id="copy-sms-info" class="muted note">
           <span
@@ -166,6 +264,7 @@ const placeholder = computed(() => (repairing.value ? 'Rewriting…' : 'Waiting 
           <template v-if="encoding.warning">{{ ' ' + encoding.warning }}</template>
         </p>
         <p v-for="msg in issues.sms" :key="msg" class="issue">{{ msg }}</p>
+        <p v-for="msg in saveFields.byField.sms" :key="msg" class="issue" data-field-error="sms">{{ msg }}</p>
       </div>
       <div class="field">
         <div class="field-head">
@@ -180,11 +279,13 @@ const placeholder = computed(() => (repairing.value ? 'Rewriting…' : 'Waiting 
           :data-testid="TESTIDS.copySubject"
           :value="text.email_subject"
           :placeholder="streaming && text.email_subject === '' ? placeholder : undefined"
-          :aria-invalid="subject.over !== null"
+          :aria-invalid="subject.over !== null || saveFields.byField.email_subject.length > 0"
           rows="1"
-          readonly
+          :readonly="!canEdit"
+          @input="onInput('email_subject', ($event.target as HTMLTextAreaElement).value)"
         />
         <p v-for="msg in issues.email_subject" :key="msg" class="issue">{{ msg }}</p>
+        <p v-for="msg in saveFields.byField.email_subject" :key="msg" class="issue" data-field-error="email_subject">{{ msg }}</p>
       </div>
       <div class="field">
         <div class="field-head">
@@ -198,11 +299,33 @@ const placeholder = computed(() => (repairing.value ? 'Rewriting…' : 'Waiting 
           :data-testid="TESTIDS.copyBody"
           :value="text.email_body"
           :placeholder="streaming && text.email_body === '' ? placeholder : undefined"
-          :aria-invalid="body.over !== null"
+          :aria-invalid="body.over !== null || saveFields.byField.email_body.length > 0"
           rows="8"
-          readonly
+          :readonly="!canEdit"
+          @input="onInput('email_body', ($event.target as HTMLTextAreaElement).value)"
         />
         <p v-for="msg in issues.email_body" :key="msg" class="issue">{{ msg }}</p>
+        <p v-for="msg in saveFields.byField.email_body" :key="msg" class="issue" data-field-error="email_body">{{ msg }}</p>
+      </div>
+
+      <p v-for="msg in saveFields.rest" :key="msg" class="issue" data-field-error="">{{ msg }}</p>
+      <ErrorNotice v-if="saveFailure" :error="saveFailure" title="Could not save the copy" />
+
+      <div v-if="editable && !streaming && hasText" class="row">
+        <button
+          type="button"
+          class="btn btn-primary"
+          :data-testid="TESTIDS.copySave"
+          :disabled="!dirty || saving"
+          :aria-busy="saving"
+          @click="save"
+        >
+          {{ saving ? 'Saving…' : 'Save copy' }}
+        </button>
+        <button v-if="dirty && !saving" type="button" class="btn" @click="discard">Discard changes</button>
+        <span v-if="dirty" class="muted note" role="status">
+          Unsaved changes. The preview and approval use the saved copy.
+        </span>
       </div>
     </template>
 
@@ -225,6 +348,13 @@ const placeholder = computed(() => (repairing.value ? 'Rewriting…' : 'Waiting 
 .status,
 .notice {
   margin: 0;
+}
+.stale {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
 }
 .note {
   margin: 0;
