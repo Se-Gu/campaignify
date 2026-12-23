@@ -1,0 +1,955 @@
+package platform
+
+import (
+	"context"
+	"sync"
+	"time"
+)
+
+// Clock is the time source for everything that computes or waits on time:
+// backoff, Retry-After, deadlines, event windows, the mock LLM's pacing.
+// Production uses RealClock; tests use a FakeClock.
+type Clock interface {
+	Now() time.Time
+	// Sleep waits for d or until ctx is done, whichever comes first, and
+	// returns ctx.Err() in the second case.
+	Sleep(ctx context.Context, d time.Duration) error
+}
+
+// RealClock returns the wall clock.
+func RealClock() Clock { return realClock{} }
+
+type realClock struct{}
+
+func (realClock) Now() time.Time { return time.Now() }
+
+func (realClock) Sleep(ctx context.Context, d time.Duration) error {
+	if d <= 0 {
+		return ctx.Err()
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
+
+// FakeClock is a manual clock for tests. Sleep does not block: it advances
+// the clock by d and returns, so code that sleeps runs instantly and
+// deterministically, and the test can assert how far time moved.
+type FakeClock struct {
+	mu  sync.Mutex
+	now time.Time
+}
+
+// NewFakeClock returns a FakeClock set to t.
+func NewFakeClock(t time.Time) *FakeClock { return &FakeClock{now: t} }
+
+func (c *FakeClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+// Advance moves the clock forward by d.
+func (c *FakeClock) Advance(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.now = c.now.Add(d)
+}
+
+// Set moves the clock to t.
+func (c *FakeClock) Set(t time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.now = t
+}
+
+func (c *FakeClock) Sleep(ctx context.Context, d time.Duration) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if d > 0 {
+		c.Advance(d)
+	}
+	return nil
+}
+// Package platform holds what every binary shares: configuration, the clock,
+// logging, metrics, the Valkey client and the health endpoints.
+//
+// Contract file (Wave 0): frozen after Gate 0.
+package platform
+
+import (
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Config is read from the environment once, at start-up. Every value has a
+// default, so `docker compose up` works with no .env file. The defaults
+// assume the compose service names (postgres, valkey, mockprovider).
+type Config struct {
+	HTTPAddr    string     // HTTP_ADDR; the default is per binary
+	LogLevel    slog.Level // LOG_LEVEL: debug|info|warn|error (default info)
+	DatabaseURL string     // DATABASE_URL
+	ValkeyAddr  string     // VALKEY_ADDR
+
+	LLM          LLMConfig
+	Content      ContentConfig
+	Delivery     DeliveryConfig
+	Seed         SeedConfig
+	MockProvider MockProviderConfig
+}
+
+// LLM provider names.
+const (
+	LLMProviderMock      = "mock"
+	LLMProviderAnthropic = "anthropic"
+)
+
+// LLMConfig configures the llm.Client (architecture §7.4, §7.6).
+type LLMConfig struct {
+	// Provider is "mock" or "anthropic". LLM_PROVIDER overrides; otherwise
+	// it is "anthropic" when ANTHROPIC_API_KEY is set, else "mock".
+	Provider string
+	APIKey   Secret        // ANTHROPIC_API_KEY; never logged
+	Model    string        // ANTHROPIC_MODEL (default claude-opus-5-5)
+	Effort   string        // ANTHROPIC_EFFORT: low|medium|high|xhigh|max (default medium)
+	Timeout  time.Duration // LLM_TIMEOUT: bounds one generation attempt (default 120s)
+	// MockChunkDelay is the pause between the mock's text chunks
+	// (MOCK_LLM_CHUNK_DELAY, default 25ms). Tests set 0.
+	MockChunkDelay time.Duration
+}
+
+// ContentConfig configures the copy validator (architecture §7.3).
+type ContentConfig struct {
+	// URLAllowlist holds the domains whose URLs copy may contain
+	// (URL_ALLOWLIST, comma-separated; default empty: no URLs at all).
+	URLAllowlist []string
+}
+
+// DeliveryConfig configures the worker (architecture §6.2–§6.4, D5).
+type DeliveryConfig struct {
+	ProviderURL     string        // PROVIDER_URL
+	ProviderTimeout time.Duration // PROVIDER_TIMEOUT (default 10s)
+	RatePerSecond   int           // RATE_LIMIT_PER_SECOND: 1..100 (default 95)
+	MaxAttempts     int           // SEND_MAX_ATTEMPTS (default 5)
+	Deadline        time.Duration // SEND_DEADLINE: from approval (default 1h)
+	BackoffBase     time.Duration // BACKOFF_BASE (default 1s)
+	BackoffCap      time.Duration // BACKOFF_CAP (default 60s)
+	RetryAfterCap   time.Duration // RETRY_AFTER_CAP (default 5m)
+	Concurrency     int           // WORKER_CONCURRENCY: per queue, per process (default 10)
+	JobTimeout      time.Duration // JOB_TIMEOUT (default 30s)
+	// RescueAfter is River's RescueStuckJobsAfter (RESCUE_STUCK_AFTER,
+	// default 60s). It must exceed JobTimeout.
+	RescueAfter      time.Duration
+	FinaliseInterval time.Duration // FINALISE_INTERVAL (default 2s)
+}
+
+// SeedConfig configures the deterministic seed (architecture §2, D13).
+type SeedConfig struct {
+	Users int   // SEED_USERS (default 5000)
+	Seed  int64 // SEED (default 42)
+}
+
+// MockProviderConfig is the mock provider's starting fault profile
+// (architecture §8). The defaults give a visibly imperfect but fast demo.
+type MockProviderConfig struct {
+	Seed         int64         // MOCK_SEED (default 1)
+	Latency      time.Duration // MOCK_LATENCY (default 20ms)
+	SpikeRate    float64       // MOCK_SPIKE_RATE (default 0.01)
+	SpikeLatency time.Duration // MOCK_SPIKE_LATENCY (default 800ms)
+	ErrorRate    float64       // MOCK_ERROR_RATE: 5xx (default 0.02)
+	ThrottleRate float64       // MOCK_THROTTLE_RATE: 429 (default 0.002)
+	DropRate     float64       // MOCK_DROP_RATE: accept, then drop the connection (default 0.005)
+	RetryAfter   time.Duration // MOCK_RETRY_AFTER: value sent with a 429 (default 1s)
+	RateCeiling  int           // MOCK_RATE_CEILING: per channel per second (default 100)
+}
+
+// Secret is a string that never prints. Use Reveal at the one place that
+// needs the value.
+type Secret string
+
+func (s Secret) String() string {
+	if s == "" {
+		return ""
+	}
+	return "[redacted]"
+}
+
+// LogValue implements slog.LogValuer.
+func (s Secret) LogValue() slog.Value { return slog.StringValue(s.String()) }
+
+// MarshalText keeps the value out of JSON and text encodings.
+func (s Secret) MarshalText() ([]byte, error) { return []byte(s.String()), nil }
+
+// Reveal returns the secret value.
+func (s Secret) Reveal() string { return string(s) }
+
+// IsSet reports whether the secret has a value.
+func (s Secret) IsSet() bool { return s != "" }
+
+// Load reads the configuration from the process environment.
+func Load(defaultHTTPAddr string) (Config, error) {
+	return LoadFrom(os.LookupEnv, defaultHTTPAddr)
+}
+
+// LoadFrom reads the configuration through lookup, which tests replace.
+func LoadFrom(lookup func(string) (string, bool), defaultHTTPAddr string) (Config, error) {
+	r := reader{lookup: lookup}
+	c := Config{
+		HTTPAddr:    r.str("HTTP_ADDR", defaultHTTPAddr),
+		LogLevel:    r.level("LOG_LEVEL", slog.LevelInfo),
+		DatabaseURL: r.str("DATABASE_URL", "postgres://campaignify:campaignify@postgres:5432/campaignify?sslmode=disable"),
+		ValkeyAddr:  r.str("VALKEY_ADDR", "valkey:6379"),
+		LLM: LLMConfig{
+			APIKey:         Secret(r.str("ANTHROPIC_API_KEY", "")),
+			Model:          r.str("ANTHROPIC_MODEL", "claude-opus-5-5"),
+			Effort:         r.str("ANTHROPIC_EFFORT", "medium"),
+			Timeout:        r.dur("LLM_TIMEOUT", 120*time.Second),
+			MockChunkDelay: r.dur("MOCK_LLM_CHUNK_DELAY", 25*time.Millisecond),
+		},
+		Content: ContentConfig{URLAllowlist: r.list("URL_ALLOWLIST")},
+		Delivery: DeliveryConfig{
+			ProviderURL:      r.str("PROVIDER_URL", "http://mockprovider:8090"),
+			ProviderTimeout:  r.dur("PROVIDER_TIMEOUT", 10*time.Second),
+			RatePerSecond:    r.int("RATE_LIMIT_PER_SECOND", 95),
+			MaxAttempts:      r.int("SEND_MAX_ATTEMPTS", 5),
+			Deadline:         r.dur("SEND_DEADLINE", time.Hour),
+			BackoffBase:      r.dur("BACKOFF_BASE", time.Second),
+			BackoffCap:       r.dur("BACKOFF_CAP", time.Minute),
+			RetryAfterCap:    r.dur("RETRY_AFTER_CAP", 5*time.Minute),
+			Concurrency:      r.int("WORKER_CONCURRENCY", 10),
+			JobTimeout:       r.dur("JOB_TIMEOUT", 30*time.Second),
+			RescueAfter:      r.dur("RESCUE_STUCK_AFTER", time.Minute),
+			FinaliseInterval: r.dur("FINALISE_INTERVAL", 2*time.Second),
+		},
+		Seed: SeedConfig{
+			Users: r.int("SEED_USERS", 5000),
+			Seed:  r.int64("SEED", 42),
+		},
+		MockProvider: MockProviderConfig{
+			Seed:         r.int64("MOCK_SEED", 1),
+			Latency:      r.dur("MOCK_LATENCY", 20*time.Millisecond),
+			SpikeRate:    r.float("MOCK_SPIKE_RATE", 0.01),
+			SpikeLatency: r.dur("MOCK_SPIKE_LATENCY", 800*time.Millisecond),
+			ErrorRate:    r.float("MOCK_ERROR_RATE", 0.02),
+			ThrottleRate: r.float("MOCK_THROTTLE_RATE", 0.002),
+			DropRate:     r.float("MOCK_DROP_RATE", 0.005),
+			RetryAfter:   r.dur("MOCK_RETRY_AFTER", time.Second),
+			RateCeiling:  r.int("MOCK_RATE_CEILING", 100),
+		},
+	}
+
+	provider := r.str("LLM_PROVIDER", "")
+	switch {
+	case provider == LLMProviderMock || provider == LLMProviderAnthropic:
+		c.LLM.Provider = provider
+	case provider != "":
+		r.fail("LLM_PROVIDER", provider, "want mock or anthropic")
+	case c.LLM.APIKey.IsSet():
+		c.LLM.Provider = LLMProviderAnthropic
+	default:
+		c.LLM.Provider = LLMProviderMock
+	}
+	if c.LLM.Provider == LLMProviderAnthropic && !c.LLM.APIKey.IsSet() {
+		r.errs = append(r.errs, errors.New("LLM_PROVIDER=anthropic needs ANTHROPIC_API_KEY"))
+	}
+	switch c.LLM.Effort {
+	case "low", "medium", "high", "xhigh", "max":
+	default:
+		r.fail("ANTHROPIC_EFFORT", c.LLM.Effort, "want low, medium, high, xhigh or max")
+	}
+
+	d := c.Delivery
+	r.check(d.RatePerSecond >= 1 && d.RatePerSecond <= 100, "RATE_LIMIT_PER_SECOND must be between 1 and 100")
+	r.check(d.MaxAttempts >= 1, "SEND_MAX_ATTEMPTS must be at least 1")
+	r.check(d.Concurrency >= 1, "WORKER_CONCURRENCY must be at least 1")
+	r.check(d.BackoffBase > 0 && d.BackoffCap >= d.BackoffBase, "BACKOFF_BASE must be positive and BACKOFF_CAP at least BACKOFF_BASE")
+	r.check(d.RescueAfter > d.JobTimeout, "RESCUE_STUCK_AFTER must exceed JOB_TIMEOUT (River requires it)")
+	r.check(d.Deadline > 0 && d.ProviderTimeout > 0 && d.JobTimeout > d.ProviderTimeout,
+		"SEND_DEADLINE and PROVIDER_TIMEOUT must be positive, and JOB_TIMEOUT must exceed PROVIDER_TIMEOUT")
+	r.check(c.Seed.Users >= 1, "SEED_USERS must be at least 1")
+	m := c.MockProvider
+	for name, rate := range map[string]float64{
+		"MOCK_SPIKE_RATE": m.SpikeRate, "MOCK_ERROR_RATE": m.ErrorRate,
+		"MOCK_THROTTLE_RATE": m.ThrottleRate, "MOCK_DROP_RATE": m.DropRate,
+	} {
+		r.check(rate >= 0 && rate <= 1, name+" must be between 0 and 1")
+	}
+	r.check(m.RateCeiling >= 1, "MOCK_RATE_CEILING must be at least 1")
+
+	return c, errors.Join(r.errs...)
+}
+
+// LogValue implements slog.LogValuer: the effective configuration without
+// the API key's value.
+func (c Config) LogValue() slog.Value {
+	return slog.GroupValue(
+		slog.String("http_addr", c.HTTPAddr),
+		slog.String("llm_provider", c.LLM.Provider),
+		slog.String("llm_model", c.LLM.Model),
+		slog.String("llm_effort", c.LLM.Effort),
+		slog.Bool("anthropic_api_key_set", c.LLM.APIKey.IsSet()),
+		slog.Int("rate_per_second", c.Delivery.RatePerSecond),
+		slog.Int("max_attempts", c.Delivery.MaxAttempts),
+		slog.Duration("deadline", c.Delivery.Deadline),
+	)
+}
+
+type reader struct {
+	lookup func(string) (string, bool)
+	errs   []error
+}
+
+func (r *reader) str(key, def string) string {
+	if v, ok := r.lookup(key); ok && strings.TrimSpace(v) != "" {
+		return strings.TrimSpace(v)
+	}
+	return def
+}
+
+func (r *reader) list(key string) []string {
+	var out []string
+	for _, p := range strings.Split(r.str(key, ""), ",") {
+		if p = strings.ToLower(strings.TrimSpace(p)); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func (r *reader) int(key string, def int) int {
+	v := r.str(key, "")
+	if v == "" {
+		return def
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil {
+		r.fail(key, v, "want an integer")
+		return def
+	}
+	return n
+}
+
+func (r *reader) int64(key string, def int64) int64 {
+	v := r.str(key, "")
+	if v == "" {
+		return def
+	}
+	n, err := strconv.ParseInt(v, 10, 64)
+	if err != nil {
+		r.fail(key, v, "want an integer")
+		return def
+	}
+	return n
+}
+
+func (r *reader) float(key string, def float64) float64 {
+	v := r.str(key, "")
+	if v == "" {
+		return def
+	}
+	f, err := strconv.ParseFloat(v, 64)
+	if err != nil {
+		r.fail(key, v, "want a number")
+		return def
+	}
+	return f
+}
+
+func (r *reader) dur(key string, def time.Duration) time.Duration {
+	v := r.str(key, "")
+	if v == "" {
+		return def
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d < 0 {
+		r.fail(key, v, "want a non-negative duration such as 500ms or 2s")
+		return def
+	}
+	return d
+}
+
+func (r *reader) level(key string, def slog.Level) slog.Level {
+	v := r.str(key, "")
+	if v == "" {
+		return def
+	}
+	var l slog.Level
+	if err := l.UnmarshalText([]byte(v)); err != nil {
+		r.fail(key, v, "want debug, info, warn or error")
+		return def
+	}
+	return l
+}
+
+// fail records a bad value. The value is echoed, so never call it for a
+// secret.
+func (r *reader) fail(key, value, want string) {
+	r.errs = append(r.errs, fmt.Errorf("%s=%q: %s", key, value, want))
+}
+
+func (r *reader) check(ok bool, msg string) {
+	if !ok {
+		r.errs = append(r.errs, errors.New(msg))
+	}
+}
+package platform
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"log/slog"
+	"strings"
+	"testing"
+	"time"
+)
+
+func env(kv map[string]string) func(string) (string, bool) {
+	return func(k string) (string, bool) { v, ok := kv[k]; return v, ok }
+}
+
+func TestLoadDefaultsWorkWithNoEnvironment(t *testing.T) {
+	c, err := LoadFrom(env(nil), ":8080")
+	if err != nil {
+		t.Fatalf("defaults must be valid: %v", err)
+	}
+	if c.LLM.Provider != LLMProviderMock {
+		t.Errorf("no key: provider = %q, want mock", c.LLM.Provider)
+	}
+	if c.LLM.Model != "claude-opus-5-5" || c.LLM.Effort != "medium" {
+		t.Errorf("model/effort = %q/%q", c.LLM.Model, c.LLM.Effort)
+	}
+	d := c.Delivery
+	if d.RatePerSecond != 95 || d.MaxAttempts != 5 || d.Deadline != time.Hour ||
+		d.BackoffBase != time.Second || d.BackoffCap != time.Minute || d.RetryAfterCap != 5*time.Minute ||
+		d.JobTimeout != 30*time.Second || d.RescueAfter != time.Minute {
+		t.Errorf("delivery defaults differ from D5/§6.2: %+v", d)
+	}
+	if c.HTTPAddr != ":8080" || c.ValkeyAddr != "valkey:6379" {
+		t.Errorf("addr defaults: %q %q", c.HTTPAddr, c.ValkeyAddr)
+	}
+	if len(c.Content.URLAllowlist) != 0 {
+		t.Errorf("URL allowlist must default to empty, got %v", c.Content.URLAllowlist)
+	}
+}
+
+func TestLoadPicksAnthropicWhenKeyIsSet(t *testing.T) {
+	c, err := LoadFrom(env(map[string]string{"ANTHROPIC_API_KEY": "sk-test-not-real"}), ":1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.LLM.Provider != LLMProviderAnthropic {
+		t.Errorf("provider = %q, want anthropic", c.LLM.Provider)
+	}
+	c, err = LoadFrom(env(map[string]string{"ANTHROPIC_API_KEY": "sk-test-not-real", "LLM_PROVIDER": "mock"}), ":1")
+	if err != nil || c.LLM.Provider != LLMProviderMock {
+		t.Errorf("LLM_PROVIDER=mock must override the key: %q, %v", c.LLM.Provider, err)
+	}
+}
+
+func TestLoadOverrides(t *testing.T) {
+	c, err := LoadFrom(env(map[string]string{
+		"RATE_LIMIT_PER_SECOND": "50", "SEND_DEADLINE": "90s", "URL_ALLOWLIST": " Example.com, ,shop.test ",
+		"LOG_LEVEL": "debug", "MOCK_DROP_RATE": "0.5",
+	}), ":1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Delivery.RatePerSecond != 50 || c.Delivery.Deadline != 90*time.Second {
+		t.Errorf("overrides not applied: %+v", c.Delivery)
+	}
+	if got := strings.Join(c.Content.URLAllowlist, ","); got != "example.com,shop.test" {
+		t.Errorf("allowlist = %q", got)
+	}
+	if c.LogLevel != slog.LevelDebug || c.MockProvider.DropRate != 0.5 {
+		t.Errorf("level %v drop %v", c.LogLevel, c.MockProvider.DropRate)
+	}
+}
+
+func TestLoadRejectsInvalidValues(t *testing.T) {
+	cases := map[string]map[string]string{
+		"rate above the case limit":          {"RATE_LIMIT_PER_SECOND": "101"},
+		"rate zero":                          {"RATE_LIMIT_PER_SECOND": "0"},
+		"not a number":                       {"SEND_MAX_ATTEMPTS": "five"},
+		"bad duration":                       {"SEND_DEADLINE": "an hour"},
+		"negative duration":                  {"BACKOFF_BASE": "-1s"},
+		"rescue not after job timeout":       {"RESCUE_STUCK_AFTER": "30s"},
+		"cap below base":                     {"BACKOFF_BASE": "2s", "BACKOFF_CAP": "1s"},
+		"unknown provider":                   {"LLM_PROVIDER": "openai"},
+		"anthropic without key":              {"LLM_PROVIDER": "anthropic"},
+		"unknown effort":                     {"ANTHROPIC_EFFORT": "extreme"},
+		"probability out of range":           {"MOCK_ERROR_RATE": "1.5"},
+		"job timeout below provider timeout": {"JOB_TIMEOUT": "5s"},
+	}
+	for name, kv := range cases {
+		t.Run(name, func(t *testing.T) {
+			if _, err := LoadFrom(env(kv), ":1"); err == nil {
+				t.Fatalf("expected an error for %v", kv)
+			}
+		})
+	}
+}
+
+func TestSecretNeverPrints(t *testing.T) {
+	const key = "sk-ant-secret-value"
+	c, err := LoadFrom(env(map[string]string{"ANTHROPIC_API_KEY": key, "ANTHROPIC_EFFORT": "bogus"}), ":1")
+	if err == nil {
+		t.Fatal("expected an effort error")
+	}
+	var buf bytes.Buffer
+	log := NewLogger(&buf, slog.LevelDebug, "test")
+	log.Info("config", slog.Any("config", c), slog.Any("key", c.LLM.APIKey))
+	js, _ := json.Marshal(struct{ K Secret }{c.LLM.APIKey})
+	for where, s := range map[string]string{
+		"error": err.Error(), "log": buf.String(), "json": string(js), "%v": c.LLM.APIKey.String(),
+	} {
+		if strings.Contains(s, key) {
+			t.Errorf("the API key leaked into the %s output", where)
+		}
+	}
+	if c.LLM.APIKey.Reveal() != key {
+		t.Error("Reveal must return the value")
+	}
+}
+
+func TestFakeClock(t *testing.T) {
+	start := time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC)
+	c := NewFakeClock(start)
+	if err := c.Sleep(context.Background(), 3*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	c.Advance(2 * time.Second)
+	if got := c.Now().Sub(start); got != 5*time.Second {
+		t.Errorf("elapsed = %v, want 5s", got)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := c.Sleep(ctx, time.Hour); err == nil {
+		t.Error("Sleep on a cancelled context must fail")
+	}
+	if got := c.Now().Sub(start); got != 5*time.Second {
+		t.Errorf("a cancelled Sleep must not advance the clock, elapsed = %v", got)
+	}
+}
+//go:build tools
+
+// This file pins every third-party Go dependency of the backend, so that
+// go.mod and go.sum are complete before parallel agents start work and
+// `go mod tidy` cannot drop a module that only later code will import.
+// The build tag keeps these imports out of every binary. A new dependency
+// is a contract change: see docs/implementation-plan.md, section 2.
+package platform
+
+import (
+	_ "github.com/anthropics/anthropic-sdk-go/v2"
+	_ "github.com/anthropics/anthropic-sdk-go/v2/option"
+	_ "github.com/go-redis/redis_rate/v10"
+	_ "github.com/google/uuid"
+	_ "github.com/jackc/pgx/v5"
+	_ "github.com/jackc/pgx/v5/pgconn"
+	_ "github.com/jackc/pgx/v5/pgtype"
+	_ "github.com/jackc/pgx/v5/pgxpool"
+	_ "github.com/prometheus/client_golang/prometheus"
+	_ "github.com/prometheus/client_golang/prometheus/promhttp"
+	_ "github.com/prometheus/client_golang/prometheus/testutil"
+	_ "github.com/redis/go-redis/v9"
+	_ "github.com/riverqueue/river"
+	_ "github.com/riverqueue/river/riverdriver/riverpgxv5"
+	_ "github.com/riverqueue/river/rivermigrate"
+	_ "github.com/riverqueue/river/rivertest"
+	_ "github.com/riverqueue/river/rivertype"
+	_ "go.yaml.in/yaml/v3"
+)
+package platform
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net"
+	"net/http"
+	"time"
+)
+
+// Check is one readiness dependency, such as Postgres or Valkey.
+type Check struct {
+	Name string
+	Fn   func(ctx context.Context) error
+}
+
+// MountHealth registers GET /healthz (the process is up) and GET /readyz
+// (every check passes within 2 s; 503 otherwise, naming the failed checks).
+func MountHealth(mux *http.ServeMux, checks ...Check) {
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]any{"status": "ok"})
+	})
+	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+		failed := []string{}
+		for _, c := range checks {
+			if err := c.Fn(ctx); err != nil {
+				failed = append(failed, c.Name)
+			}
+		}
+		if len(failed) > 0 {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]any{"status": "unavailable", "failed": failed})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"status": "ok"})
+	})
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+// Serve runs srv until ctx is done, then shuts it down gracefully, giving
+// open requests up to grace to finish. SSE handlers must watch their
+// request context so shutdown can end them.
+func Serve(ctx context.Context, srv *http.Server, log *slog.Logger, grace time.Duration) error {
+	ln, err := net.Listen("tcp", srv.Addr)
+	if err != nil {
+		return err
+	}
+	errc := make(chan error, 1)
+	go func() { errc <- srv.Serve(ln) }()
+	log.Info("http server listening", slog.String("addr", ln.Addr().String()))
+	select {
+	case err := <-errc:
+		return err
+	case <-ctx.Done():
+	}
+	sctx, cancel := context.WithTimeout(context.Background(), grace)
+	defer cancel()
+	err = srv.Shutdown(sctx)
+	if serr := <-errc; serr != nil && !errors.Is(serr, http.ErrServerClosed) {
+		return serr
+	}
+	return err
+}
+package platform
+
+import (
+	"io"
+	"log/slog"
+)
+
+// NewLogger returns a JSON logger tagged with the service name. Conventions:
+// attach campaign_id, message_id and worker IDs as attributes; never log a
+// recipient address, a brief's full text or the API key.
+func NewLogger(w io.Writer, level slog.Level, service string) *slog.Logger {
+	h := slog.NewJSONHandler(w, &slog.HandlerOptions{Level: level})
+	return slog.New(h).With(slog.String("service", service))
+}
+package platform
+
+import (
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/collectors"
+)
+
+// Metrics holds every application metric (architecture §6.6). They are
+// defined in one place so names and labels cannot drift between packages.
+type Metrics struct {
+	// Messages counts messages reaching a status. Labels: channel, status
+	// (sending, retrying, sent, failed, dropped).
+	Messages *prometheus.CounterVec
+	// ProviderResponses counts provider outcomes. Label code: the HTTP status
+	// ("202", "429", ...) or ProviderCodeTimeout / ProviderCodeConnection.
+	ProviderResponses *prometheus.CounterVec
+	// Retries counts retries scheduled by the worker. Label reason: one of
+	// the RetryReason* constants.
+	Retries *prometheus.CounterVec
+	// RateLimitWait observes how long a worker waited for a rate-limit token.
+	RateLimitWait prometheus.Histogram
+	// QueueDepth is the number of messages per channel not yet final
+	// (queued, sending, retrying).
+	QueueDepth *prometheus.GaugeVec
+	// LLMRequests counts generation attempts. Labels: kind (segment,
+	// content), outcome (one of the LLMOutcome* constants).
+	LLMRequests *prometheus.CounterVec
+	// LLMValidationFailures counts validation errors in model output.
+	// Labels: kind, rule (the validation error code).
+	LLMValidationFailures *prometheus.CounterVec
+}
+
+// Label values.
+const (
+	ProviderCodeTimeout    = "timeout"
+	ProviderCodeConnection = "connection_error"
+
+	RetryReasonThrottled   = "throttled"    // 429, or 503 with Retry-After
+	RetryReasonServerError = "server_error" // 5xx without Retry-After
+	RetryReasonAmbiguous   = "ambiguous"    // timeout or connection lost after the request was written
+	RetryReasonConnection  = "connection"   // connection failed before the request was written
+
+	LLMOutcomeOK        = "ok"
+	LLMOutcomeInvalid   = "invalid"
+	LLMOutcomeRefusal   = "refusal"
+	LLMOutcomeMaxTokens = "max_tokens"
+	LLMOutcomeError     = "error"
+)
+
+// NewMetrics registers every metric on reg.
+func NewMetrics(reg prometheus.Registerer) *Metrics {
+	m := &Metrics{
+		Messages: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "messages_total", Help: "Messages reaching a status, by channel and status.",
+		}, []string{"channel", "status"}),
+		ProviderResponses: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "provider_responses_total", Help: "Provider outcomes by HTTP status or transport error.",
+		}, []string{"code"}),
+		Retries: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "retries_total", Help: "Retries scheduled, by reason.",
+		}, []string{"reason"}),
+		RateLimitWait: prometheus.NewHistogram(prometheus.HistogramOpts{
+			Name: "ratelimit_wait_seconds", Help: "Time spent waiting for a rate-limit token.",
+			Buckets: []float64{0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5},
+		}),
+		QueueDepth: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Name: "queue_depth", Help: "Messages not yet final, by channel.",
+		}, []string{"channel"}),
+		LLMRequests: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "llm_requests_total", Help: "LLM generation attempts by kind and outcome.",
+		}, []string{"kind", "outcome"}),
+		LLMValidationFailures: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "llm_validation_failures_total", Help: "Validation errors in model output, by kind and rule.",
+		}, []string{"kind", "rule"}),
+	}
+	reg.MustRegister(m.Messages, m.ProviderResponses, m.Retries, m.RateLimitWait,
+		m.QueueDepth, m.LLMRequests, m.LLMValidationFailures)
+	return m
+}
+
+// NewRegistry returns a registry with the Go and process collectors and the
+// application metrics. Serve it with promhttp.HandlerFor.
+func NewRegistry() (*prometheus.Registry, *Metrics) {
+	reg := prometheus.NewRegistry()
+	reg.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
+	return reg, NewMetrics(reg)
+}
+package platform
+
+import (
+	"time"
+
+	"github.com/redis/go-redis/v9"
+)
+
+// NewValkey returns a client for the Valkey at addr. It does not connect
+// until first use; readiness is checked by the /readyz endpoint.
+func NewValkey(addr string) *redis.Client {
+	return redis.NewClient(&redis.Options{
+		Addr:         addr,
+		DialTimeout:  2 * time.Second,
+		ReadTimeout:  2 * time.Second,
+		WriteTimeout: 2 * time.Second,
+	})
+}
+// Wave 0 stub: the Gate 1 wiring replaces this file with the mock SMS/email provider.
+// Until then it only serves /healthz and /readyz on HTTP_ADDR (default
+// :8090), so Compose healthchecks and depends_on work before the real
+// binary exists. It uses the standard library only on purpose.
+package main
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+)
+
+const (
+	service     = "mockprovider"
+	defaultAddr = ":8090"
+)
+
+func main() {
+	log := slog.New(slog.NewJSONHandler(os.Stdout, nil)).With("service", service)
+
+	addr := os.Getenv("HTTP_ADDR")
+	if addr == "" {
+		addr = defaultAddr
+	}
+
+	ok := func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, _ = io.WriteString(w, "ok")
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", ok)
+	mux.HandleFunc("GET /readyz", ok)
+
+	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+	defer stop()
+
+	errc := make(chan error, 1)
+	go func() {
+		log.Info("listening (wave 0 stub)", "addr", addr)
+		errc <- srv.ListenAndServe()
+	}()
+
+	select {
+	case err := <-errc:
+		if !errors.Is(err, http.ErrServerClosed) {
+			log.Error("server failed", "err", err)
+			os.Exit(1)
+		}
+		return
+	case <-ctx.Done():
+	}
+
+	log.Info("shutting down")
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		log.Error("shutdown failed", "err", err)
+		os.Exit(1)
+	}
+	log.Info("stopped")
+}
+// Wave 0 stub: the Gate 1 wiring replaces this file with the River delivery worker.
+// Until then it only serves /healthz and /readyz on HTTP_ADDR (default
+// :8081), so Compose healthchecks and depends_on work before the real
+// binary exists. It uses the standard library only on purpose.
+package main
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+)
+
+const (
+	service     = "worker"
+	defaultAddr = ":8081"
+)
+
+func main() {
+	log := slog.New(slog.NewJSONHandler(os.Stdout, nil)).With("service", service)
+
+	addr := os.Getenv("HTTP_ADDR")
+	if addr == "" {
+		addr = defaultAddr
+	}
+
+	ok := func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, _ = io.WriteString(w, "ok")
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", ok)
+	mux.HandleFunc("GET /readyz", ok)
+
+	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+	defer stop()
+
+	errc := make(chan error, 1)
+	go func() {
+		log.Info("listening (wave 0 stub)", "addr", addr)
+		errc <- srv.ListenAndServe()
+	}()
+
+	select {
+	case err := <-errc:
+		if !errors.Is(err, http.ErrServerClosed) {
+			log.Error("server failed", "err", err)
+			os.Exit(1)
+		}
+		return
+	case <-ctx.Done():
+	}
+
+	log.Info("shutting down")
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		log.Error("shutdown failed", "err", err)
+		os.Exit(1)
+	}
+	log.Info("stopped")
+}
+module github.com/Se-Gu/campaignify/backend
+
+go 1.27.5
+
+require (
+	github.com/anthropics/anthropic-sdk-go/v2 v2.27.0
+	github.com/go-redis/redis_rate/v10 v10.0.1
+	github.com/google/uuid v1.6.0
+	github.com/jackc/pgx/v5 v5.13.0
+	github.com/prometheus/client_golang v1.25.0
+	github.com/redis/go-redis/v9 v9.24.1
+	github.com/riverqueue/river v0.51.3
+	github.com/riverqueue/river/riverdriver/riverpgxv5 v0.51.3
+	github.com/riverqueue/river/rivertype v0.51.3
+	go.yaml.in/yaml/v3 v3.0.6
+)
+
+require (
+	github.com/bahlo/generic-list-go v0.2.0 // indirect
+	github.com/beorn7/perks v1.0.1 // indirect
+	github.com/buger/jsonparser v1.1.2 // indirect
+	github.com/cespare/xxhash/v2 v2.3.0 // indirect
+	github.com/go-logr/logr v1.4.2 // indirect
+	github.com/go-logr/stdr v1.2.2 // indirect
+	github.com/invopop/jsonschema v0.14.0 // indirect
+	github.com/jackc/pgpassfile v1.0.0 // indirect
+	github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 // indirect
+	github.com/jackc/puddle/v2 v2.2.3 // indirect
+	github.com/kylelemons/godebug v1.1.0 // indirect
+	github.com/munnerz/goautoneg v0.0.0-20191010083416-a7dc8b61c822 // indirect
+	github.com/pb33f/ordered-map/v2 v2.3.1 // indirect
+	github.com/prometheus/client_model v0.6.3 // indirect
+	github.com/prometheus/common v0.72.0 // indirect
+	github.com/prometheus/procfs v0.22.0 // indirect
+	github.com/riverqueue/river/riverdriver v0.51.3 // indirect
+	github.com/riverqueue/river/rivershared v0.51.3 // indirect
+	github.com/standard-webhooks/standard-webhooks/libraries v0.0.1 // indirect
+	github.com/stretchr/testify v1.12.1 // indirect
+	github.com/tidwall/gjson v1.20.0 // indirect
+	github.com/tidwall/match v1.2.0 // indirect
+	github.com/tidwall/pretty v1.2.1 // indirect
+	github.com/tidwall/sjson v1.2.5 // indirect
+	go.opentelemetry.io/auto/sdk v1.1.0 // indirect
+	go.opentelemetry.io/otel v1.33.0 // indirect
+	go.opentelemetry.io/otel/metric v1.33.0 // indirect
+	go.opentelemetry.io/otel/trace v1.33.0 // indirect
+	go.uber.org/atomic v1.12.0 // indirect
+	go.uber.org/goleak v1.3.0 // indirect
+	go.yaml.in/yaml/v4 v4.0.0-rc.2 // indirect
+	golang.org/x/sync v0.24.0 // indirect
+	golang.org/x/sys v0.50.0 // indirect
+	golang.org/x/text v0.43.0 // indirect
+	google.golang.org/protobuf v1.36.12 // indirect
+)
