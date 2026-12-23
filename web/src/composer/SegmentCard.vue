@@ -3,8 +3,14 @@
 // GET /api/segment-schema), the server's own wording of the rule (never the
 // model's prose), who it reaches per channel after consent and who it leaves
 // out, and how the brief was read.
-import { computed } from 'vue'
-import type { ChannelCounts, ErrorBody, SegmentResponse, SegmentSchema } from '../api/types.ts'
+//
+// "Edit" opens the group builder in place of the readable rule. The builder
+// owns the draft and its own checks; this card only embeds it through its
+// contract (components/segment-builder/contract.ts): the parent sends the
+// PUT, and passes `saving` and the 422 field errors back.
+import { computed, ref, watch } from 'vue'
+import type { ChannelCounts, ErrorBody, Rule, SegmentResponse, SegmentSchema } from '../api/types.ts'
+import SegmentBuilder from '../components/segment-builder/SegmentBuilder.vue'
 import { TESTIDS } from '../testids.ts'
 import ErrorNotice from '../ui/ErrorNotice.vue'
 import { conditionSentence, describeRule } from './ruleView.ts'
@@ -15,10 +21,50 @@ const props = defineProps<{
   schema: SegmentSchema | null
   loading: boolean
   error: ErrorBody | null
-  /** regenerate is not allowed after approval */
+  /** regenerate and edit are not allowed after approval */
   editable: boolean
+  /** something else is in flight (copy streaming or saving): regenerate and edit wait */
+  busy?: boolean
+  /** the group builder is open */
+  editing?: boolean
+  /** a PUT …/segment is in flight */
+  saving?: boolean
+  /** the last save's error; its `fields` go to the builder */
+  saveError?: ErrorBody | null
+  /** the builder's options are loading, or failed to load */
+  schemaLoading?: boolean
+  schemaError?: ErrorBody | null
 }>()
-defineEmits<{ regenerate: [] }>()
+const emit = defineEmits<{
+  regenerate: []
+  edit: []
+  cancelEdit: []
+  save: [rule: Rule]
+  /** the builder's draft differs from the saved rule */
+  dirty: [dirty: boolean]
+}>()
+
+// The builder reports unsaved changes; closing it then asks first.
+const builderDirty = ref(false)
+watch(
+  () => props.editing,
+  (open) => {
+    if (!open) {
+      builderDirty.value = false
+      emit('dirty', false)
+    }
+  },
+)
+function onDirty(d: boolean) {
+  builderDirty.value = d
+  emit('dirty', d)
+}
+function onCancel() {
+  if (builderDirty.value && !window.confirm('Discard your unsaved changes to the audience?')) return
+  emit('cancelEdit')
+}
+
+const fieldErrors = computed(() => props.saveError?.fields ?? [])
 
 const fmt = new Intl.NumberFormat('en')
 const pct = (part: number, whole: number) => (whole === 0 ? 0 : (part / whole) * 100)
@@ -65,16 +111,27 @@ const canRetry = computed(() => props.editable && props.error?.code !== 'not_edi
   >
     <div class="card-head">
       <h2 id="segment-heading">Audience</h2>
-      <button
-        v-if="editable"
-        type="button"
-        class="btn"
-        :data-testid="TESTIDS.segmentRegenerate"
-        :disabled="loading"
-        @click="$emit('regenerate')"
-      >
-        {{ loading ? 'Generating…' : segment ? 'Regenerate' : 'Generate audience' }}
-      </button>
+      <div v-if="editable" class="row">
+        <button
+          v-if="segment && !editing"
+          type="button"
+          class="btn"
+          data-action="edit-segment"
+          :disabled="loading || busy"
+          @click="$emit('edit')"
+        >
+          Edit
+        </button>
+        <button
+          type="button"
+          class="btn"
+          :data-testid="TESTIDS.segmentRegenerate"
+          :disabled="loading || busy || editing"
+          @click="$emit('regenerate')"
+        >
+          {{ loading ? 'Generating…' : segment ? 'Regenerate' : 'Generate audience' }}
+        </button>
+      </div>
     </div>
 
     <p v-if="loading" class="status" role="status">Finding the audience for this brief…</p>
@@ -90,8 +147,38 @@ const canRetry = computed(() => props.editable && props.error?.code !== 'not_edi
       <span v-if="segment" class="muted">The audience below is unchanged.</span>
     </ErrorNotice>
 
-    <div v-if="segment" class="segment" :class="{ stale: loading }">
-      <div class="rule">
+    <div v-if="editing && segment" class="editor" data-editing="true">
+      <p v-if="!schema && schemaLoading" class="status" role="status">Loading the audience options…</p>
+      <ErrorNotice
+        v-else-if="!schema"
+        :error="schemaError ?? { code: 'internal', message: 'The audience options are not loaded.' }"
+        title="Could not load the audience options"
+        retry-label="Try again"
+        @retry="$emit('edit')"
+      >
+        <button type="button" class="btn" @click="$emit('cancelEdit')">Close</button>
+      </ErrorNotice>
+      <SegmentBuilder
+        v-else
+        :schema="schema"
+        :rule="segment.rule"
+        :errors="fieldErrors"
+        :saving="saving"
+        :disabled="!editable"
+        @save="emit('save', $event)"
+        @cancel="onCancel"
+        @dirty="onDirty"
+      />
+      <ErrorNotice
+        v-if="saveError && fieldErrors.length === 0"
+        :error="saveError"
+        title="Could not save the audience"
+      />
+      <p v-if="saving" class="status" role="status">Saving and recounting the audience…</p>
+    </div>
+
+    <div v-if="segment" class="segment" :class="{ stale: loading || saving }">
+      <div v-if="!editing" class="rule">
         <h3 :data-testid="TESTIDS.segmentName">{{ segment.rule.segment_name }}</h3>
 
         <!-- The joiners carry their own spaces so the rule reads as one sentence
@@ -195,6 +282,10 @@ const canRetry = computed(() => props.editable && props.error?.code !== 'not_edi
 </template>
 
 <style scoped>
+.editor {
+  display: grid;
+  gap: var(--space-3);
+}
 .segment {
   display: grid;
   gap: var(--space-4);
