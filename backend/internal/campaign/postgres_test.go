@@ -130,7 +130,7 @@ func newEnv(t *testing.T) env {
 	clock := platform.NewFakeClock(t0)
 	svc, err := campaign.New(campaign.Deps{
 		Pool: pool, River: rc, Generation: gen, Segments: fakeEngine{city: "İstanbul"},
-		Progress: progress.New(pool, clock), Clock: clock, SendDeadline: time.Hour,
+		Content: content.NewEngine(nil), Progress: progress.New(pool, clock), Clock: clock, SendDeadline: time.Hour,
 	})
 	if err != nil {
 		t.Fatal(err)
