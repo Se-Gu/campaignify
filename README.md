@@ -5,10 +5,10 @@ and email copy; the backend validates both. The marketer reviews and approves,
 and the messages go out through a queue to a mock provider, at most 100 per
 second per channel, with no duplicates.
 
-> **Status: the core flow is complete (Waves 1 to 7 of
-> [the implementation plan](docs/implementation-plan.md))** and tested end to
-> end on the mock LLM, and evaluated on Claude Opus 5.5 through OpenRouter. See
-> [Known limitations](#known-limitations).
+> **Status: complete (Waves 1 to 8 of
+> [the implementation plan](docs/implementation-plan.md), then a redesign of
+> the UI)**. Tested end to end on the mock LLM, and evaluated on Claude Opus
+> 5.5 through OpenRouter. See [Known limitations](#known-limitations).
 
 ## Run it
 
@@ -100,6 +100,9 @@ waves ([implementation plan](docs/implementation-plan.md)): parallel agents
 (Claude Sonnet 5.5) wrote code in separate worktrees and could only compile;
 the main session (Claude Opus 5.5) ran every test at a gate, merged, and
 fixed what the tests found. Each gate's findings are written up in the plan.
+The UI was then redesigned from two mockups the author made with ChatGPT
+([docs/design/](docs/design/README.md), D28), screen by screen, each one
+checked in screenshots at desktop and phone widths before the author's review.
 The raw session records, masked for privacy only, are in
 [ai-sessions/](ai-sessions/README.md).
 
@@ -160,7 +163,12 @@ Current state, kept up to date as each wave lands:
   2% of requests throttled at 1.5 s, 5,384 messages took about 5 minutes
   instead of about 32 s. Retried and snoozed jobs resume on River's
   scheduler tick, not at the exact moment. While waiting for a rate-limit
-  token a message shows as `sending` (the dashboard explains this).
+  token a message shows as `sending` (the dashboard explains this). While a
+  429 has paused a channel, the messages picked up in that time show as
+  `retrying` with "held back" as the reason, though no attempt was used.
+  Once a campaign completes, the dashboard does not say how many messages
+  needed a retry: the progress contract carries current states only, and
+  adding a count would change a frozen contract.
 - **UI:** the brief limit (2,000 characters) and the "100 messages per
   second" note are fixed in the UI because no endpoint returns them; both
   match the backend. The preview shows the email as text, not rendered

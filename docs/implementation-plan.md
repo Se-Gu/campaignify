@@ -1180,6 +1180,17 @@ unknown paths show "Page not found", 0 console errors.
   was built with AI"; README, CLAUDE.md, the architecture and the rules were
   checked against the code.
 
+**Redesign (after Wave 8, 2026-12-24).** The user judged the first UI weak
+and brought two ChatGPT mockups (`docs/design/`). The main session rebuilt the
+three screens on a token sheet (D28): the home page (brief box over the
+campaign list), the review page (details left, preview right, an approval
+bar), and the sending page. Each screen was checked in screenshots at 1600 px
+and 375 px, with the mock LLM and with a provider failing 30% of requests, and
+stopped for the user's review. Two earlier bugs surfaced and were called out:
+a timing gap in the consent-while-retrying test (fixed in its own commit), and
+the dashboard showing an empty reason for messages held back by a 429 pause.
+`make test` green after the last screen.
+
 **Optional bonus wave:** only on the user's go, after Wave 8.
 
 ## 12. Risks
