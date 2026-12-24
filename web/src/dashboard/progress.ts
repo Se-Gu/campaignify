@@ -125,8 +125,16 @@ const REASONS: Record<string, string> = {
   address_invalid: 'The recipient address was not valid',
 }
 
+/**
+ * A retrying message with no error was held back before any attempt: its
+ * channel is paused after a 429 with Retry-After, or the rate limiter could
+ * not be reached (architecture §8). No attempt was used.
+ */
+export const HELD_BACK = 'Held back before sending: the channel is paused (no attempt used)'
+
 /** Readable text for an error reason; unknown reasons are shown as the server wrote them. */
 export function describeReason(error: string): string {
+  if (error.trim() === '') return HELD_BACK
   return REASONS[error] ?? error
 }
 

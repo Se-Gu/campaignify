@@ -8,6 +8,7 @@ import {
   barSegments,
   channelSummaries,
   describeReason,
+  HELD_BACK,
   initialProgressState,
   reduceProgress,
   statusLabel,
@@ -182,6 +183,8 @@ describe('error wording', () => {
     expect(describeReason('consent_revoked')).toMatch(/consent/i)
     expect(describeReason('address_invalid')).toMatch(/address/i)
     expect(describeReason('provider returned 503')).toBe('provider returned 503')
+    // A retrying row with no error is a message held back by a channel pause.
+    expect(describeReason('')).toBe(HELD_BACK)
   })
 
   it('calls a dropped message skipped', () => {

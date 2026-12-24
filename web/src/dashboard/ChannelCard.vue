@@ -1,5 +1,6 @@
 <script setup lang="ts">
-// One channel's live delivery counters.
+// One channel's live delivery figures: a column of the sending page.
+import { Mail, MessageSquare } from '@lucide/vue'
 import { computed } from 'vue'
 import { TESTIDS } from '../testids.ts'
 import { barSegments, type ChannelSummary } from './progress.ts'
@@ -13,6 +14,7 @@ const props = defineProps<{
 const fmt = new Intl.NumberFormat('en')
 const rate = new Intl.NumberFormat('en', { maximumFractionDigits: 1 })
 const label = computed(() => (props.summary.channel === 'sms' ? 'SMS' : 'Email'))
+const icon = computed(() => (props.summary.channel === 'sms' ? MessageSquare : Mail))
 const percent = computed(() => Math.round(props.summary.fraction * 100))
 const segments = computed(() => barSegments(props.summary).filter((seg) => seg.count > 0))
 /** A finished campaign sends nothing, so its last rate would read as a live one. */
@@ -24,14 +26,14 @@ const progressText = computed(
 
 <template>
   <section
-    class="card"
+    class="channel"
     :data-testid="TESTIDS.dashboardChannel"
     :data-channel="summary.channel"
     :aria-label="`${label} delivery`"
   >
-    <div class="card-head">
-      <h2>{{ label }}</h2>
-      <span class="muted tabular">
+    <header class="head">
+      <h2><component :is="icon" :size="18" :stroke-width="1.75" aria-hidden="true" />{{ label }}</h2>
+      <span class="muted tabular rate">
         <span v-if="final" class="sr-only">No live rate, the campaign is complete </span>
         <span
           :data-testid="TESTIDS.dashboardThroughput"
@@ -39,13 +41,17 @@ const progressText = computed(
           >{{ throughput }}</span
         >
       </span>
-    </div>
+    </header>
 
     <p v-if="summary.total === 0" class="muted empty">
       Nobody in this audience is reachable by {{ label }}, so nothing is sent on this channel.
     </p>
 
     <template v-else>
+      <p class="figure tabular">
+        <span class="big">{{ percent }}%</span>
+        <span class="muted" data-role="progress-text">{{ progressText }}</span>
+      </p>
       <div
         class="bar"
         role="progressbar"
@@ -65,37 +71,29 @@ const progressText = computed(
           :style="{ width: `${seg.percent}%` }"
         />
       </div>
-      <p class="muted tabular small" data-role="progress-text">{{ progressText }}</p>
 
       <dl class="counters">
         <div>
-          <dt>Sent</dt>
-          <dd class="tabular ok" :data-testid="TESTIDS.dashboardSent">{{ fmt.format(summary.sent) }}</dd>
+          <dt><span class="key sent" aria-hidden="true" />Sent</dt>
+          <dd class="tabular" :data-testid="TESTIDS.dashboardSent">{{ fmt.format(summary.sent) }}</dd>
         </div>
         <div>
-          <dt>Retrying</dt>
-          <dd class="tabular" :data-testid="TESTIDS.dashboardRetrying">
-            {{ fmt.format(summary.retrying) }}
-          </dd>
+          <dt><span class="key retrying" aria-hidden="true" />Retrying</dt>
+          <dd class="tabular" :data-testid="TESTIDS.dashboardRetrying">{{ fmt.format(summary.retrying) }}</dd>
         </div>
         <div>
-          <dt>Failed</dt>
+          <dt><span class="key failed" aria-hidden="true" />Failed</dt>
           <dd class="tabular" :class="{ bad: summary.failed > 0 }" :data-testid="TESTIDS.dashboardFailed">
             {{ fmt.format(summary.failed) }}
           </dd>
         </div>
         <div>
-          <dt>Skipped</dt>
+          <dt><span class="key skipped" aria-hidden="true" />Skipped</dt>
           <dd class="tabular" :data-testid="TESTIDS.dashboardDropped">{{ fmt.format(summary.skipped) }}</dd>
         </div>
       </dl>
 
-      <p class="muted small legend">
-        Retrying: a try failed and the next one is scheduled. Skipped: dropped before sending, for example because
-        consent was withdrawn.
-      </p>
-
-      <dl class="counters inflight">
+      <dl class="inflight">
         <div>
           <dt>Queued</dt>
           <dd class="tabular" data-role="queued">{{ fmt.format(summary.queued) }}</dd>
@@ -105,7 +103,7 @@ const progressText = computed(
           <dd class="tabular" data-role="in-progress">{{ fmt.format(summary.inProgress) }}</dd>
         </div>
       </dl>
-      <p v-if="summary.inProgress > 0" class="muted small legend">
+      <p v-if="summary.inProgress > 0" class="muted small">
         In progress means a worker has picked the message up. Some of these are being sent right now; the others are
         waiting for their turn under the 100 messages per second limit.
       </p>
@@ -114,11 +112,49 @@ const progressText = computed(
 </template>
 
 <style scoped>
+.channel {
+  display: grid;
+  gap: var(--space-4);
+  align-content: start;
+  padding: var(--space-5);
+}
+.head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-3);
+}
+h2 {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+.rate {
+  font-size: var(--text-sm);
+}
+p {
+  margin: 0;
+}
+.figure {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+}
+.big {
+  font-size: var(--text-xl);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
 .bar {
   display: flex;
-  height: 8px;
-  border-radius: 4px;
-  background: var(--accent-soft);
+  height: var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--surface-sunken);
+  box-shadow: inset 0 0 0 1px var(--line);
   overflow: hidden;
 }
 /* No width transition: the bar must always show the current figures. */
@@ -126,56 +162,74 @@ const progressText = computed(
   display: block;
   height: 100%;
 }
-.seg.sent {
+.sent {
   background: var(--ok);
 }
-.seg.skipped {
-  background: var(--ink-soft);
+.skipped {
+  background: var(--idle);
 }
-.seg.failed {
+.failed {
   background: var(--danger);
 }
-.seg.retrying {
-  background: var(--warn);
+.retrying {
+  background: var(--pending);
 }
-.empty {
-  margin: 0;
-}
-.small {
-  margin: 0;
-  font-size: 0.85rem;
-}
-.counters {
+.counters,
+.inflight {
   margin: 0;
   display: grid;
   grid-template-columns: repeat(4, 1fr);
-  gap: var(--space-3);
+  border-top: 1px solid var(--line);
 }
-@media (max-width: 520px) {
-  .counters {
-    grid-template-columns: repeat(2, 1fr);
-  }
+.counters > div,
+.inflight > div {
+  padding-top: var(--space-3);
 }
-.counters dt {
-  font-size: 0.85rem;
+dt {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
   color: var(--ink-soft);
 }
+.key {
+  width: var(--space-2);
+  height: var(--space-2);
+  border-radius: 50%;
+}
 .counters dd {
-  margin: 0;
-  font-size: 1.4rem;
-  font-weight: 700;
+  margin: var(--space-1) 0 0;
+  font-size: var(--text-lg);
+  font-weight: 600;
 }
 .inflight {
   grid-template-columns: repeat(2, 1fr);
+  border-top: 0;
+}
+.inflight > div {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding-right: var(--space-5);
+  font-size: var(--text-sm);
 }
 .inflight dd {
-  font-size: 1.1rem;
+  margin: 0;
   font-weight: 600;
-}
-.ok {
-  color: var(--ok);
 }
 .bad {
   color: var(--danger);
+}
+.small,
+.empty {
+  font-size: var(--text-sm);
+}
+@media (max-width: 520px) {
+  .channel {
+    padding: var(--space-4);
+  }
+  .counters {
+    grid-template-columns: repeat(2, 1fr);
+  }
 }
 </style>
